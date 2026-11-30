@@ -3,7 +3,7 @@ import Link from "next/link";
 import { ArrowLeft, Building2, GraduationCap, Landmark, ReceiptText, TrendingUp, Users, Wallet, AlertTriangle } from "lucide-react";
 import { requireUser } from "@/lib/auth/session";
 import { ROLES } from "@/lib/auth/rbac";
-import { store, scopeByInstitute, grossPayable, assignmentBalance, isActivePayment } from "@/lib/db/store";
+import { store, scopeByInstitute, netPayable, assignmentBalance, isActivePayment } from "@/lib/db/store";
 import { PageHeader } from "@/components/page-header";
 import { StatCard } from "@/components/stat-card";
 import { Card, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -38,7 +38,7 @@ export default async function InstituteDetailPage({ params }: { params: Promise<
   const pendingStudents = new Set(assignments.filter((a) => assignmentBalance(a) > 0).map((a) => a.studentId)).size;
   const bankBal = accounts.filter((a) => a.type === "BANK").reduce((s, a) => s + a.currentBal, 0);
   const cashBal = accounts.filter((a) => a.type === "CASH").reduce((s, a) => s + a.currentBal, 0);
-  const totalPayable = assignments.reduce((s, a) => s + grossPayable(a), 0);
+  const totalPayable = assignments.reduce((s, a) => s + netPayable(a), 0);
 
   const stats = [
     { label: "Students", value: String(students.length), hint: `${activeStudents.length} active`, icon: GraduationCap, tone: "info" as const },
