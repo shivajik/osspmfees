@@ -436,6 +436,19 @@ export function grossPayable(a: FeeAssignment): number {
   return a.totalPayable + (a.previousBalance ?? 0);
 }
 
+/**
+ * What the student actually owes after every concession: gross payable minus
+ * counter discounts (fee-level discounts are already out of `totalPayable`).
+ */
+export function netPayable(a: FeeAssignment): number {
+  return Math.max(0, grossPayable(a) - counterDiscount(a));
+}
+
+/** Money actually received — `totalPaid` also counts counter discounts. */
+export function cashPaid(a: FeeAssignment): number {
+  return Math.max(0, a.totalPaid - counterDiscount(a));
+}
+
 /** Outstanding on an assignment (0 once the balance has been carried forward). */
 export function assignmentBalance(a: FeeAssignment): number {
   if (a.carriedForwardTo) return 0;

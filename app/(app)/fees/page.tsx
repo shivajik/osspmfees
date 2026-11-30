@@ -2,7 +2,7 @@ import { redirect } from "next/navigation";
 import { requireUser } from "@/lib/auth/session";
 import { PERMISSIONS, hasPermission, permissionsForRole } from "@/lib/auth/rbac";
 import {
-  scopeByInstitute, store, assignmentYearId, grossPayable, assignmentBalance, counterDiscount, totalDiscount, assignmentFees } from "@/lib/db/store";
+  scopeByInstitute, store, assignmentYearId, grossPayable, assignmentBalance, counterDiscount, totalDiscount, assignmentFees, netPayable, cashPaid } from "@/lib/db/store";
 import { PageHeader } from "@/components/page-header";
 import { DataTable } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
@@ -79,8 +79,8 @@ export default async function FeesPage({
     totalAmount: fs.totalAmount,
   }));
 
-  const totalPayable = assignments.reduce((s, a) => s + grossPayable(a), 0);
-  const totalPaid = assignments.reduce((s, a) => s + a.totalPaid, 0);
+  const totalPayable = assignments.reduce((s, a) => s + netPayable(a), 0);
+  const totalPaid = assignments.reduce((s, a) => s + cashPaid(a), 0);
   const totalPrevious = assignments.reduce((s, a) => s + (a.previousBalance ?? 0), 0);
   const totalDiscountGiven = assignments.reduce((s, a) => s + totalDiscount(a), 0);
   const totalOutstanding = assignments.reduce((s, a) => s + assignmentBalance(a), 0);
@@ -110,7 +110,7 @@ export default async function FeesPage({
 
       <div className="mb-6 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
         <Card>
-          <CardHeader><div><CardTitle>Total payable</CardTitle><CardDescription>Incl. previous balance</CardDescription></div></CardHeader>
+          <CardHeader><div><CardTitle>Total payable</CardTitle><CardDescription>After discount, incl. previous balance</CardDescription></div></CardHeader>
           <p className="text-2xl font-semibold">{formatCurrency(totalPayable)}</p>
         </Card>
         <Card>
@@ -219,11 +219,12 @@ export default async function FeesPage({
           )},
           { key: "payable", header: "Total due", render: (r) => (
             <div>
-              <div className="font-medium">{formatCurrency(grossPayable(r))}</div>
+              <div className="font-medium">{formatCurrency(netPayable(r))}</div>
+              {totalDiscount(r) > 0 && <div className="text-xs text-[var(--color-fg-subtle)] line-through">{formatCurrency(grossPayable(r) + r.discount)}</div>}
               <div className="text-xs text-[var(--color-fg-muted)]">This year {formatCurrency(r.totalPayable)}</div>
             </div>
           )},
-          { key: "paid", header: "Paid", render: (r) => <span className="text-emerald-600">{formatCurrency(r.totalPaid)}</span> },
+          { key: "paid", header: "Paid", render: (r) => <span className="text-emerald-600">{formatCurrency(cashPaid(r))}</span> },
           { key: "bal", header: "Balance", render: (r) => <span className="text-amber-600 font-medium">{formatCurrency(assignmentBalance(r))}</span> },
           { key: "status", header: "Status", render: (r) => (
             r.carriedForwardTo
