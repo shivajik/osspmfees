@@ -12,6 +12,7 @@ import { Card, CardHeader, CardTitle, CardDescription } from "@/components/ui/ca
 import { ListToolbar } from "@/components/list-toolbar";
 import { Pagination } from "@/components/pagination";
 import { parseListParams, paginate } from "@/lib/list-params";
+import { balanceAsOf, expenseBalances } from "@/lib/finance/balances";
 
 export default async function ExpensesPage({
   searchParams,
@@ -52,6 +53,12 @@ export default async function ExpensesPage({
   const monthKey = new Date().toISOString().slice(0, 7);
   const monthlyTotal = all.filter((r) => r.spentAt.slice(0, 7) === monthKey).reduce((s, r) => s + r.amount, 0);
   const totalAll = all.reduce((s, r) => s + r.amount, 0);
+  // Account balance before / after each expense, and the balance this month opened with.
+  const balances = expenseBalances(scope);
+  const monthStart = `${monthKey}-01`;
+  const previousBalance = balanceAsOf(scope, monthStart);
+  const openingBalance = accounts.reduce((s, a) => s + a.openingBal, 0);
+  const currentBalance = accounts.reduce((s, a) => s + a.currentBal, 0);
   const usage = new Map<string, number>();
   for (const e of all) usage.set(e.categoryId, (usage.get(e.categoryId) ?? 0) + 1);
 
@@ -72,6 +79,11 @@ export default async function ExpensesPage({
         }
       />
 
+      <div className="mb-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <Card><CardHeader><div><CardTitle>Opening balance</CardTitle><CardDescription>Cash + bank when accounts were set up</CardDescription></div></CardHeader><p className="text-2xl font-semibold">{formatCurrency(openingBalance)}</p></Card>
+        <Card><CardHeader><div><CardTitle>Previous balance</CardTitle><CardDescription>Cash + bank on {formatDate(monthStart)}</CardDescription></div></CardHeader><p className="text-2xl font-semibold">{formatCurrency(previousBalance)}</p></Card>
+        <Card><CardHeader><div><CardTitle>Current balance</CardTitle><CardDescription>Cash + bank now</CardDescription></div></CardHeader><p className="text-2xl font-semibold text-emerald-600">{formatCurrency(currentBalance)}</p></Card>
+      </div>
       <div className="mb-6 grid grid-cols-1 gap-3 sm:grid-cols-3">
         <Card><CardHeader><div><CardTitle>This month</CardTitle><CardDescription>{monthKey}</CardDescription></div></CardHeader><p className="text-2xl font-semibold">{formatCurrency(monthlyTotal)}</p></Card>
         <Card><CardHeader><div><CardTitle>All time</CardTitle><CardDescription>Total booked</CardDescription></div></CardHeader><p className="text-2xl font-semibold">{formatCurrency(totalAll)}</p></Card>
@@ -113,7 +125,15 @@ export default async function ExpensesPage({
             </div>
           ) : <span className="text-xs text-[var(--color-fg-subtle)]">—</span> },
           { key: "acc", header: "Account", render: (r) => r.accountId ? store.accounts.get(r.accountId)?.name ?? "—" : "—" },
-          { key: "amount", header: "Amount", render: (r) => <span className="font-semibold">{formatCurrency(r.amount)}</span> },
+          { key: "open", header: "Opening balance", render: (r) => {
+            const b = balances.get(r.id);
+            return b ? formatCurrency(b.opening) : <span className="text-[var(--color-fg-subtle)]">—</span>;
+          } },
+          { key: "amount", header: "Amount", render: (r) => <span className="font-semibold text-amber-700">− {formatCurrency(r.amount)}</span> },
+          { key: "close", header: "Closing balance", render: (r) => {
+            const b = balances.get(r.id);
+            return b ? <span className={b.closing < 0 ? "font-semibold text-red-600" : "font-semibold"}>{formatCurrency(b.closing)}</span> : <span className="text-[var(--color-fg-subtle)]">—</span>;
+          } },
           { key: "status", header: "Status", render: (r) => <Badge tone={r.status === "PAID" ? "success" : "warning"}>{r.status}</Badge> },
           { key: "edit", header: "", render: (r) => canWrite ? (
             <EditExpenseButton
