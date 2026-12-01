@@ -577,15 +577,25 @@ export function HeadsEditor({
   );
 }
 
+type DivisionOption = { id: string; name: string; classId: string; academicYearId: string };
+type StructureInput = {
+  id: string; name: string; totalAmount: number; classId: string; batchId?: string;
+  academicYearId: string; items: { head: string; amount: number }[];
+};
+
 function StructureFields({
-  classes, years, structure,
+  classes, years, divisions = [], structure,
 }: {
   classes: { id: string; name: string }[];
   years: { id: string; name: string; isActive?: boolean }[];
-  structure?: { id: string; name: string; totalAmount: number; classId: string; academicYearId: string; items: { head: string; amount: number }[] };
+  divisions?: DivisionOption[];
+  structure?: StructureInput;
 }) {
   // New structures open on the running year; an existing one keeps its own.
   const defaultYearId = structure?.academicYearId ?? years.find((y) => y.isActive)?.id ?? years[0]?.id ?? "";
+  const [classId, setClassId] = useState(structure?.classId ?? classes[0]?.id ?? "");
+  const [batchId, setBatchId] = useState(structure?.batchId ?? "");
+  const classDivisions = divisions.filter((d) => d.classId === classId);
   return (
     <>
       {structure && <input type="hidden" name="id" value={structure.id} />}
@@ -593,8 +603,14 @@ function StructureFields({
         <Field label="Name *"><Input name="name" required maxLength={120} defaultValue={structure?.name ?? ""} placeholder="Grade X Annual Fees" /></Field>
       </div>
       <Field label="Class *">
-        <Select name="classId" required defaultValue={structure?.classId}>
+        <Select name="classId" required value={classId} onChange={(e) => { setClassId(e.target.value); setBatchId(""); }}>
           {classes.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+        </Select>
+      </Field>
+      <Field label="Division / section" hint="Pick one when divisions pay different fees (e.g. 11th A Science, 11th B Arts)">
+        <Select name="batchId" value={batchId} onChange={(e) => setBatchId(e.target.value)}>
+          <option value="">All divisions</option>
+          {classDivisions.map((d) => <option key={d.id} value={d.id}>Div {d.name}</option>)}
         </Select>
       </Field>
       <Field label="Academic year *">
@@ -609,8 +625,8 @@ function StructureFields({
 
 
 export function NewStructureButton({
-  classes, years,
-}: { classes: { id: string; name: string }[]; years: { id: string; name: string; isActive?: boolean }[] }) {
+  classes, years, divisions,
+}: { classes: { id: string; name: string }[]; years: { id: string; name: string; isActive?: boolean }[]; divisions?: DivisionOption[] }) {
   const [open, setOpen] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -643,7 +659,7 @@ export function NewStructureButton({
           }}
           className="grid grid-cols-1 gap-3 sm:grid-cols-2"
         >
-          <StructureFields classes={classes} years={years} />
+          <StructureFields classes={classes} years={years} divisions={divisions} />
           {error && <p className="sm:col-span-2 text-xs text-red-600">{error}</p>}
         </form>
       </Modal>
@@ -652,11 +668,12 @@ export function NewStructureButton({
 }
 
 export function EditStructureButton({
-  structure, classes, years,
+  structure, classes, years, divisions,
 }: {
-  structure: { id: string; name: string; totalAmount: number; classId: string; academicYearId: string; items: { head: string; amount: number }[] };
+  structure: StructureInput;
   classes: { id: string; name: string }[];
   years: { id: string; name: string; isActive?: boolean }[];
+  divisions?: DivisionOption[];
 }) {
   const [open, setOpen] = useState(false);
   const [pending, setPending] = useState(false);
@@ -689,7 +706,7 @@ export function EditStructureButton({
           }}
           className="grid grid-cols-1 gap-3 sm:grid-cols-2"
         >
-          <StructureFields classes={classes} years={years} structure={structure} />
+          <StructureFields classes={classes} years={years} divisions={divisions} structure={structure} />
           {error && <p className="sm:col-span-2 text-xs text-red-600">{error}</p>}
         </form>
       </Modal>

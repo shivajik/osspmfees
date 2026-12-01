@@ -36,7 +36,7 @@ function fd(o: Record<string, string | number>): FormData {
 }
 
 function reset() {
-  for (const k of ["institutes", "academicYears", "classes", "students", "feeStructures", "feeAssignments", "feePayments", "accounts", "transactions"] as const) {
+  for (const k of ["institutes", "academicYears", "classes", "batches", "students", "feeStructures", "feeAssignments", "feePayments", "accounts", "transactions"] as const) {
     (store[k] as Map<string, unknown>).clear();
   }
   store.auditLogs.length = 0;
@@ -420,4 +420,29 @@ test("set fee with a typed previous-year balance: it is due and settled first", 
   assert.equal(a.previousBalance, 1200);
   assert.equal(S.assignmentBalance(a), 3200);
   assert.equal(S.previousDue(a), 200);
+});
+
+// --- Division-wise fee structure ---------------------------------------------------
+
+test("a structure for one division is assigned only to that division", async () => {
+  store.batches.set("bA", { id: "bA", instituteId: "inst_a", classId: "c10", academicYearId: "ay_cur", name: "A", createdAt: now });
+  store.batches.set("bB", { id: "bB", instituteId: "inst_a", classId: "c10", academicYearId: "ay_cur", name: "B", createdAt: now });
+  store.students.get("s1")!.batchId = "bA";
+  store.students.get("s2")!.batchId = "bB";
+
+  const r = await A.createStructure(fd({ name: "10 A Science", classId: "c10", batchId: "bA", academicYearId: "ay_cur", totalAmount: 9000, items: "Tuition fee:9000" }));
+  assert.equal(r?.error, undefined);
+  const fs = Array.from(store.feeStructures.values()).find((f) => f.name === "10 A Science")!;
+  assert.equal(fs.batchId, "bA");
+
+  const assigned = await A.assignFees(fd({ feeStructureId: fs.id }));
+  assert.equal(assigned.created, 1);
+  const owners = Array.from(store.feeAssignments.values()).filter((a) => a.feeStructureId === fs.id).map((a) => a.studentId);
+  assert.deepEqual(owners, ["s1"]);
+
+  // a division from another class is refused
+  store.classes.set("c9", { id: "c9", instituteId: "inst_a", name: "Class 9", createdAt: now });
+  store.batches.set("b9", { id: "b9", instituteId: "inst_a", classId: "c9", academicYearId: "ay_cur", name: "A", createdAt: now });
+  const bad = await A.createStructure(fd({ name: "Wrong", classId: "c10", batchId: "b9", academicYearId: "ay_cur", totalAmount: 100, items: "Tuition fee:100" }));
+  assert.match(bad?.error ?? "", /division/);
 });

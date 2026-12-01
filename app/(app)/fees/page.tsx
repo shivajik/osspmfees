@@ -61,6 +61,10 @@ export default async function FeesPage({
   const years = scope ? scopeByInstitute(store.academicYears.values(), scope) : Array.from(store.academicYears.values());
   const optionLabel = (name: string, instituteId: string) => (scope ? name : `${name} — ${instituteName(instituteId)}`);
   const classOptions = classes.map((c) => ({ id: c.id, name: optionLabel(c.name, c.instituteId) }));
+  const divisionOptions = (scope ? scopeByInstitute(store.batches.values(), scope) : [])
+    .map((b) => ({ id: b.id, name: b.name, classId: b.classId, academicYearId: b.academicYearId }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  const divisionName = (batchId?: string) => (batchId ? store.batches.get(batchId)?.name : undefined);
   const yearOptions = years.map((y) => ({ id: y.id, name: optionLabel(y.name, y.instituteId), isActive: y.isActive }));
   const studentOptions = (scope ? scopeByInstitute(store.students.values(), scope) : [])
     .filter((s) => s.status === "ACTIVE")
@@ -74,7 +78,7 @@ export default async function FeesPage({
   const structureOptions = structures.map((fs) => ({
     id: fs.id,
     name: fs.name,
-    className: store.classes.get(fs.classId)?.name ?? "—",
+    className: [store.classes.get(fs.classId)?.name ?? "—", divisionName(fs.batchId) ? `Div ${divisionName(fs.batchId)}` : ""].filter(Boolean).join(" · "),
     yearName: store.academicYears.get(fs.academicYearId)?.name ?? "—",
     totalAmount: fs.totalAmount,
   }));
@@ -102,7 +106,7 @@ export default async function FeesPage({
               />
             )}
             {canWriteStructure && (
-              <NewStructureButton classes={classOptions} years={yearOptions} />
+              <NewStructureButton classes={classOptions} years={yearOptions} divisions={divisionOptions} />
             )}
           </div>
         }
@@ -324,7 +328,7 @@ export default async function FeesPage({
                   <div>
                     <div className="font-medium">{fs.name}</div>
                     <div className="text-xs text-[var(--color-fg-muted)]">
-                      {store.classes.get(fs.classId)?.name} · {store.academicYears.get(fs.academicYearId)?.name} · {fs.items.length} heads
+                      {store.classes.get(fs.classId)?.name}{divisionName(fs.batchId) ? ` · Div ${divisionName(fs.batchId)}` : " · All divisions"} · {store.academicYears.get(fs.academicYearId)?.name} · {fs.items.length} heads
                     </div>
                   </div>
                   <div className="flex items-center gap-2">
@@ -333,10 +337,11 @@ export default async function FeesPage({
                       <EditStructureButton
                         structure={{
                           id: fs.id, name: fs.name, totalAmount: fs.totalAmount,
-                          classId: fs.classId, academicYearId: fs.academicYearId, items: fs.items,
+                          classId: fs.classId, batchId: fs.batchId, academicYearId: fs.academicYearId, items: fs.items,
                         }}
                         classes={classOptions}
                         years={yearOptions}
+                        divisions={divisionOptions}
                       />
                     )}
                     {canWriteStructure && (
