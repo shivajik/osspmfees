@@ -56,6 +56,8 @@ export interface Student {
 
 export interface FeeStructure {
   id: string; instituteId: string; academicYearId: string; classId: string;
+  /** Only this division (section) of the class; empty = every division. */
+  batchId?: string;
   name: string; totalAmount: number; dueDate?: string;
   items: { head: string; amount: number }[];
   createdAt: string;

@@ -404,9 +404,19 @@ const structureSchema = z.object({
   name: z.string().min(2).max(120),
   totalAmount: z.coerce.number().int().positive().max(10_000_000),
   classId: z.string().min(1),
+  /** Division (section) of the class this structure is for; blank = all divisions. */
+  batchId: z.string().max(80).optional().or(z.literal("")),
   academicYearId: z.string().min(1),
   items: z.string().max(500).optional().or(z.literal("")),
 });
+
+/** A division must belong to the chosen class (and institute); blank means all. */
+function checkDivision(batchId: string | undefined, classId: string, instituteId: string): string | null {
+  if (!batchId) return null;
+  const b = store.batches.get(batchId);
+  if (!b || b.instituteId !== instituteId || b.classId !== classId) return "That division does not belong to the chosen class";
+  return null;
+}
 
 function parseItems(raw: string | undefined, total: number) {
   const items = (raw || "")
@@ -433,6 +443,8 @@ export async function createStructure(fd: FormData): Promise<{ error?: string } 
   const ay = store.academicYears.get(parsed.data.academicYearId);
   if (!cls || cls.instituteId !== user.instituteId) return { error: "Invalid class" };
   if (!ay || ay.instituteId !== user.instituteId) return { error: "Invalid year" };
+  const divisionError = checkDivision(parsed.data.batchId, cls.id, user.instituteId);
+  if (divisionError) return { error: divisionError };
 
   const items = parseItems(parsed.data.items, parsed.data.totalAmount).filter((i) => i.amount > 0);
   const dup = duplicateHead(items);
@@ -443,6 +455,7 @@ export async function createStructure(fd: FormData): Promise<{ error?: string } 
   store.feeStructures.set(id, {
     id, instituteId: user.instituteId,
     academicYearId: parsed.data.academicYearId, classId: parsed.data.classId,
+    batchId: parsed.data.batchId || undefined,
     name: parsed.data.name, totalAmount: items.reduce((sum, i) => sum + i.amount, 0),
     items,
     createdAt: new Date().toISOString(),
@@ -473,6 +486,8 @@ export async function updateStructure(fd: FormData): Promise<{ error?: string } 
   const ay = store.academicYears.get(parsed.data.academicYearId);
   if (!cls || cls.instituteId !== user.instituteId) return { error: "Invalid class" };
   if (!ay || ay.instituteId !== user.instituteId) return { error: "Invalid year" };
+  const divisionError = checkDivision(parsed.data.batchId, cls.id, user.instituteId);
+  if (divisionError) return { error: divisionError };
 
   const items = parseItems(parsed.data.items, parsed.data.totalAmount).filter((i) => i.amount > 0);
   const dup = duplicateHead(items);
@@ -480,6 +495,7 @@ export async function updateStructure(fd: FormData): Promise<{ error?: string } 
   if (!items.length) return { error: "Add at least one fee head with an amount" };
 
   fs.name = parsed.data.name;
+  fs.batchId = parsed.data.batchId || undefined;
   fs.totalAmount = items.reduce((sum, i) => sum + i.amount, 0);
   fs.classId = parsed.data.classId;
   fs.academicYearId = parsed.data.academicYearId;
@@ -625,6 +641,7 @@ export async function assignFees(fd: FormData): Promise<{ error?: string; create
       if (s.instituteId !== user.instituteId) continue;
       if (s.status !== "ACTIVE") continue;
       if (s.classId !== fs.classId) continue;
+      if (fs.batchId && s.batchId !== fs.batchId) continue;
       if (existing.has(s.id)) continue;
       makeAssignment(s.id);
     }
@@ -632,10 +649,13 @@ export async function assignFees(fd: FormData): Promise<{ error?: string; create
 
   if (created === 0) {
     const inClass = Array.from(store.students.values()).filter(
-      (s) => s.instituteId === user.instituteId && s.classId === fs.classId && s.status === "ACTIVE",
+      (s) => s.instituteId === user.instituteId && s.classId === fs.classId && s.status === "ACTIVE"
+        && (!fs.batchId || s.batchId === fs.batchId),
     );
     if (inClass.length === 0) {
-      return { error: "No active students in this structure's class. Add students to that class, or use “One student” mode below." };
+      return { error: fs.batchId
+        ? "No active students in this structure's division. Add students to that division, or use “One student” mode below."
+        : "No active students in this structure's class. Add students to that class, or use “One student” mode below." };
     }
     return { error: "All eligible students already have this fee structure assigned." };
   }
