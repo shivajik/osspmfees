@@ -3,6 +3,8 @@ import {
   assignmentHeadOutstanding,
   assignmentPayments,
   assignmentYearId,
+  cashPaid,
+  counterDiscount,
   previousDue,
   store,
   type FeeAssignment,
@@ -26,7 +28,10 @@ export interface StudentHeadRow {
   balance: number;
   /** Charged per head (before discount). */
   chargedByHead: Record<string, number>;
+  /** Cash received per head (counter discounts excluded). */
   receivedByHead: Record<string, number>;
+  /** Counter discounts settled against each head. */
+  discountByHead: Record<string, number>;
   pendingByHead: Record<string, number>;
 }
 
@@ -71,12 +76,14 @@ export function studentHeadRows(assignments: FeeAssignment[]): { heads: string[]
       adm: s?.admissionNo ?? "",
       name: s?.name ?? a.studentId,
       payable: 0, received: 0, balance: 0,
-      chargedByHead: {}, receivedByHead: {}, pendingByHead: {},
+      chargedByHead: {}, receivedByHead: {}, discountByHead: {}, pendingByHead: {},
     };
     byStudent.set(a.studentId, row);
 
-    row.payable += a.totalPayable;
-    row.received += a.totalPaid;
+    // Same basis as the fee collection page: payable is net of every discount
+    // and received is real money only (counter discounts are not cash).
+    row.payable += Math.max(0, a.totalPayable - counterDiscount(a));
+    row.received += cashPaid(a);
 
     // Charged heads (structure / custom / extra), with any un-itemised remainder.
     const fees = assignmentFees(a);
@@ -88,8 +95,18 @@ export function studentHeadRows(assignments: FeeAssignment[]): { heads: string[]
     for (const p of assignmentPayments(a.id)) {
       const breakup = p.feeHeadBreakup ?? [];
       const allocated = breakup.reduce((sum, h) => sum + h.amount, 0);
-      for (const h of breakup) { seeHead(h.head); add(row.receivedByHead, h.head, h.amount); }
-      const rest = p.amount - allocated;
+      // A receipt's breakup covers cash + counter discount; split the discount
+      // out of the heads in proportion so per-head "received" is cash only.
+      const disc = Math.min(p.discount ?? 0, allocated);
+      let discLeft = disc;
+      breakup.forEach((h, i) => {
+        seeHead(h.head);
+        const d = i === breakup.length - 1 ? discLeft : Math.min(discLeft, Math.round((disc * h.amount) / (allocated || 1)));
+        discLeft -= d;
+        add(row.discountByHead, h.head, d);
+        add(row.receivedByHead, h.head, h.amount - d);
+      });
+      const rest = p.amount - (allocated - disc);
       if (rest > 0) { seeHead(UNALLOCATED_HEAD); add(row.receivedByHead, UNALLOCATED_HEAD, rest); }
     }
 
@@ -144,19 +161,20 @@ export function classRows(rows: StudentHeadRow[], splitByInstitute: boolean): Cl
   return Array.from(map.values()).sort((a, b) => compareClassNames(a.className, b.className));
 }
 
-export interface HeadRow { head: string; charged: number; received: number; pending: number; students: number }
+export interface HeadRow { head: string; charged: number; discount: number; received: number; pending: number; students: number }
 
 export function headRows(heads: string[], rows: StudentHeadRow[]): HeadRow[] {
   return heads.map((head) => {
-    let charged = 0, received = 0, pending = 0, students = 0;
+    let charged = 0, discount = 0, received = 0, pending = 0, students = 0;
     for (const r of rows) {
       charged += r.chargedByHead[head] ?? 0;
+      discount += r.discountByHead[head] ?? 0;
       received += r.receivedByHead[head] ?? 0;
       const p = r.pendingByHead[head] ?? 0;
       pending += p;
       if (p > 0) students += 1;
     }
-    if (head === PREVIOUS_BALANCE_HEAD) charged = received + pending;
-    return { head, charged, received, pending, students };
+    if (head === PREVIOUS_BALANCE_HEAD) charged = discount + received + pending;
+    return { head, charged, discount, received, pending, students };
   });
 }
