@@ -1,7 +1,7 @@
 import { redirect } from "next/navigation";
 import { requireUser } from "@/lib/auth/session";
 import { PERMISSIONS, hasPermission, permissionsForRole } from "@/lib/auth/rbac";
-import { assignmentBalance, scopeByInstitute, store } from "@/lib/db/store";
+import { assignmentBalance, cashPaid, counterDiscount, scopeByInstitute, store } from "@/lib/db/store";
 import { formatCurrency } from "@/lib/utils";
 import { PageHeader } from "@/components/page-header";
 import { DataTable } from "@/components/ui/table";
@@ -32,7 +32,7 @@ export default async function ClassesPage({
     const st = store.students.get(a.studentId);
     if (!st) continue;
     const f = feesByClass.get(st.classId) ?? { payable: 0, received: 0, pending: 0, pendingStudents: new Set<string>() };
-    f.payable += a.totalPayable; f.received += a.totalPaid;
+    f.payable += Math.max(0, a.totalPayable - counterDiscount(a)); f.received += cashPaid(a);
     const bal = assignmentBalance(a);
     f.pending += bal;
     if (bal > 0) f.pendingStudents.add(a.studentId);

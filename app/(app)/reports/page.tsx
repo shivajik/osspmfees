@@ -385,13 +385,14 @@ function HeadWise({ assignments }: { assignments: Assignments }) {
         columns={[
           { key: "head", header: "Fee head", render: (r) => <span className="font-medium">{r.head}</span>, footer: "Total" },
           { key: "chg", header: "Charged", render: (r) => money(r.charged), footer: formatCurrency(sum(rows, (r) => r.charged)) },
+          { key: "disc", header: "Discount", render: (r) => <span className="text-sky-600">{money(r.discount)}</span>, footer: formatCurrency(sum(rows, (r) => r.discount)) },
           { key: "rec", header: "Received", render: (r) => <span className="text-emerald-600">{money(r.received)}</span>, footer: formatCurrency(sum(rows, (r) => r.received)) },
           { key: "pend", header: "Pending", render: (r) => <span className="font-semibold text-amber-600">{money(r.pending)}</span>, footer: formatCurrency(sum(rows, (r) => r.pending)) },
           { key: "st", header: "Students pending", render: (r) => r.students || "—" },
         ]}
       />
       <p className="mt-2 text-xs text-[var(--color-fg-muted)]">
-        Charged is before discounts. &quot;Unallocated&quot; is money received on receipts that were not split by head.
+        Charged is before discounts; Discount is concessions given at the counter (not money received). &quot;Unallocated&quot; is money received on receipts that were not split by head.
       </p>
     </>
   );
