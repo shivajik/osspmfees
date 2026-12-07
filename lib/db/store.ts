@@ -125,6 +125,22 @@ export interface FeePayment {
   voidedAt?: string; voidedBy?: string; voidedByName?: string; voidReason?: string;
 }
 
+/**
+ * A receipt for money taken from anyone without a fee record — e.g. a student
+ * who left two years ago and comes back for a TC. Kept apart from FeePayment
+ * so student balances and fee reports are never touched by it.
+ */
+export interface OtherReceipt {
+  id: string; instituteId: string; receiptNo: string;
+  /** Who paid, as typed at the counter. */
+  name: string; className?: string; phone?: string;
+  items: { head: string; amount: number }[];
+  amount: number; mode: PaymentMode; accountId: string;
+  cheque?: ChequeDetails; reference?: string;
+  paidAt: string; recordedAt: string; createdBy: string; createdByName: string;
+  voidedAt?: string; voidedBy?: string; voidedByName?: string; voidReason?: string;
+}
+
 export interface ExpenseCategory {
   id: string; instituteId: string; name: string; createdAt: string; updatedAt?: string;
 }
@@ -146,7 +162,7 @@ export interface Account {
 export interface Transaction {
   id: string; instituteId: string; accountId: string;
   direction: "CREDIT" | "DEBIT"; amount: number; balanceAfter: number;
-  reference?: string; paymentId?: string; expenseId?: string;
+  reference?: string; paymentId?: string; expenseId?: string; otherReceiptId?: string;
   occurredAt: string; createdAt: string;
 }
 
@@ -168,6 +184,7 @@ export type Store = {
   feeStructures: Map<string, FeeStructure>;
   feeAssignments: Map<string, FeeAssignment>;
   feePayments: Map<string, FeePayment>;
+  otherReceipts: Map<string, OtherReceipt>;
   expenseCategories: Map<string, ExpenseCategory>;
   expenses: Map<string, Expense>;
   accounts: Map<string, Account>;
@@ -259,7 +276,7 @@ function seed(): Store {
   return {
     institutes, users, refreshTokens: new Map(), passwordResets: new Map(),
     academicYears, classes, batches, students,
-    feeStructures, feeAssignments, feePayments,
+    feeStructures, feeAssignments, feePayments, otherReceipts: new Map(),
     expenseCategories, expenses, accounts, transactions,
     receiptCounter: 1000, voucherCounter: 500,
     auditLogs: [],
@@ -267,6 +284,8 @@ function seed(): Store {
 }
 
 export const store: Store = g.__ledgerly_store ?? (g.__ledgerly_store = seed());
+// A process that started before other receipts existed has no map for them yet.
+store.otherReceipts ??= new Map();
 
 type StoreState = Omit<Store, "receiptCounter" | "voucherCounter" | "auditLogs"> & {
   receiptCounter: number;
@@ -276,7 +295,7 @@ type StoreState = Omit<Store, "receiptCounter" | "voucherCounter" | "auditLogs">
 
 const mapKeys: Array<keyof Omit<StoreState, "receiptCounter" | "voucherCounter" | "auditLogs">> = [
   "institutes", "users", "refreshTokens", "passwordResets", "academicYears", "classes",
-  "batches", "students", "feeStructures", "feeAssignments", "feePayments",
+  "batches", "students", "feeStructures", "feeAssignments", "feePayments", "otherReceipts",
   "expenseCategories", "expenses", "accounts", "transactions",
 ];
 

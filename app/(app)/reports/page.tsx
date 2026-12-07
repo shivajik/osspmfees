@@ -14,6 +14,7 @@ import { Explain } from "./_explain";
 import type { ExplainKey } from "@/lib/reports/explain";
 import { receiptRows, todayIST } from "@/lib/reports/receipts";
 import { discountRows } from "@/lib/reports/discounts";
+import { otherFeeRows, otherReceipts } from "@/lib/reports/other-fees";
 import {
   classRows, compareClassNames, filterAssignments, headRows, studentHeadRows,
   type StudentHeadRow,
@@ -22,11 +23,12 @@ import {
 /** Tabs built from fee assignments — these honour the class / year filters. */
 const FEE_TABS: Tab[] = ["classwise", "student", "headwise", "pending", "discount"];
 
-type Tab = "daily" | "receipts" | "monthly" | "classwise" | "student" | "headwise" | "pending" | "discount" | "expense" | "cashbook" | "bank";
+type Tab = "daily" | "receipts" | "other" | "monthly" | "classwise" | "student" | "headwise" | "pending" | "discount" | "expense" | "cashbook" | "bank";
 
 const TABS: { key: Tab; label: string; needs?: string }[] = [
   { key: "daily", label: "Daily collection" },
   { key: "receipts", label: "Daily detailed (receipts)" },
+  { key: "other", label: "Other fees" },
   { key: "monthly", label: "Monthly collection" },
   { key: "classwise", label: "Class-wise" },
   { key: "student", label: "Student-wise" },
@@ -93,6 +95,8 @@ export default async function ReportsPage({
     : Array.from(store.institutes.values()).map((i) => ({ id: i.id, name: i.name }));
 
   const payments = scopeByInstitute(store.feePayments.values(), scope).filter(isActivePayment);
+  // TC / certificate money from the Other fee counter — shown beside student fees, never mixed in.
+  const others = otherReceipts(scope);
   const expenses = scopeByInstitute(store.expenses.values(), scope);
   const classId = pick("classId");
   const yearId = pick("yearId");
@@ -118,7 +122,7 @@ export default async function ReportsPage({
       ...(chosen ? { instituteId: chosen } : {}),
       ...(classId ? { classId } : {}),
       ...(yearId ? { yearId } : {}),
-      ...(tab === "receipts" || extra.tab === "receipts" ? { from, to } : {}),
+      ...(tab === "receipts" || tab === "other" || extra.tab === "receipts" || extra.tab === "other" ? { from, to } : {}),
       ...extra,
     }).toString();
 
@@ -158,11 +162,11 @@ export default async function ReportsPage({
       </div>
 
       {instituteOptions.length > 0 && <InstituteFilter institutes={instituteOptions} />}
-      {tab === "receipts" && (
+      {(tab === "receipts" || tab === "other") && (
         <div className="mb-4 flex flex-wrap items-center gap-3">
           <DateParam param="from" label="From" value={from} />
           <DateParam param="to" label="To" value={to} />
-          <ParamFilter param="classId" allLabel="Class: All" options={classOptions} />
+          {tab === "receipts" && <ParamFilter param="classId" allLabel="Class: All" options={classOptions} />}
         </div>
       )}
       {feeTab && (
@@ -172,9 +176,10 @@ export default async function ReportsPage({
         </div>
       )}
 
-      {tab === "daily" && <Daily payments={payments} showInstitute={showInstitute} ctx={ctx} />}
+      {tab === "daily" && <Daily payments={payments} others={others} showInstitute={showInstitute} ctx={ctx} />}
+      {tab === "other" && <OtherFees scope={scope} from={from} to={to} showInstitute={showInstitute} />}
       {tab === "receipts" && <Receipts scope={scope} from={from} to={to} classId={classId} showInstitute={showInstitute} ctx={ctx} />}
-      {tab === "monthly" && <Monthly payments={payments} showInstitute={showInstitute} ctx={ctx} />}
+      {tab === "monthly" && <Monthly payments={payments} others={others} showInstitute={showInstitute} ctx={ctx} />}
       {tab === "classwise" && <ClassWise assignments={assignments} showInstitute={showInstitute} ctx={ctx} />}
       {tab === "student" && <StudentWise assignments={assignments} showInstitute={showInstitute} ctx={ctx} />}
       {tab === "headwise" && <HeadWise assignments={assignments} ctx={ctx} />}
@@ -216,39 +221,63 @@ function instituteColumn<T extends { instituteId: string }>(show: boolean) {
 type Payments = ReturnType<typeof scopeByInstitute<import("@/lib/db/store").FeePayment>>;
 type Assignments = ReturnType<typeof scopeByInstitute<import("@/lib/db/store").FeeAssignment>>;
 
-/** Collections grouped by period — split per institute when nothing is scoped. */
-function periodRows(payments: Payments, showInstitute: boolean, cut: number) {
-  const g = groupBy(payments, (p) =>
-    showInstitute ? `${p.paidAt.slice(0, cut)}|${p.instituteId}` : p.paidAt.slice(0, cut),
-  );
-  return Object.entries(g)
-    .map(([id, ps]) => ({
-      id,
-      period: ps[0].paidAt.slice(0, cut),
-      instituteId: ps[0].instituteId,
-      count: ps.length,
-      collectors: collectorsFor(ps),
-      total: ps.reduce((s, p) => s + p.amount, 0),
-    }))
+/**
+ * Collections grouped by period — split per institute when nothing is scoped.
+ * Student fees and other-fee receipts (TC etc.) are totalled in separate columns.
+ */
+type Others = ReturnType<typeof otherReceipts>;
+function periodRows(payments: Payments, others: Others, showInstitute: boolean, cut: number) {
+  const key = (p: { paidAt: string; instituteId: string }) =>
+    showInstitute ? `${p.paidAt.slice(0, cut)}|${p.instituteId}` : p.paidAt.slice(0, cut);
+  const g = groupBy(payments, key);
+  const og = groupBy(others, key);
+  return Array.from(new Set([...Object.keys(g), ...Object.keys(og)]))
+    .map((id) => {
+      const ps = g[id] ?? [];
+      const os = og[id] ?? [];
+      const first = ps[0] ?? os[0];
+      const total = ps.reduce((s, p) => s + p.amount, 0);
+      const other = os.reduce((s, p) => s + p.amount, 0);
+      return {
+        id,
+        period: first.paidAt.slice(0, cut),
+        instituteId: first.instituteId,
+        count: ps.length,
+        otherCount: os.length,
+        collectors: collectorsFor([...ps, ...os]),
+        total, other, grand: total + other,
+      };
+    })
     .sort((a, b) =>
       b.period.localeCompare(a.period) ||
       instituteName(a.instituteId).localeCompare(instituteName(b.instituteId)),
     );
 }
 
-function Daily({ payments, showInstitute, ctx }: { payments: Payments; showInstitute: boolean; ctx: Ctx }) {
-  const rows = periodRows(payments, showInstitute, 10);
+/** Link to the Other fees tab for a date range. */
+function OtherLink({ from, to, instituteId, children }: { from: string; to: string; instituteId?: string; children: React.ReactNode }) {
+  const q = new URLSearchParams({ tab: "other", from, to, ...(instituteId ? { instituteId } : {}) });
+  return <Link href={`/reports?${q}`} className="underline decoration-dotted underline-offset-4 hover:decoration-solid">{children}</Link>;
+}
+
+function Daily({ payments, others, showInstitute, ctx }: { payments: Payments; others: Others; showInstitute: boolean; ctx: Ctx }) {
+  const rows = periodRows(payments, others, showInstitute, 10);
   const total = rows.reduce((s, r) => s + r.total, 0);
+  const other = rows.reduce((s, r) => s + r.other, 0);
+  const inst = (r: { instituteId: string }) => (showInstitute ? r.instituteId : ctx.f.instituteId);
   return (
     <>
-      <SummaryLine label="Total collected" value={formatCurrency(total)} k={{ kind: "collection", instituteId: ctx.f.instituteId }} />
+      <SummaryLine label="Total collected (student fees)" value={formatCurrency(total)} k={{ kind: "collection", instituteId: ctx.f.instituteId }} />
+      {other > 0 && <p className="-mt-2 mb-4 text-xs text-[var(--color-fg-muted)]">Plus {formatCurrency(other)} other fees (TC etc.) — see the Other fees column.</p>}
       <DataTable rowKey={(r) => r.id} rows={rows} empty="No collections"
         columns={[
           { key: "day", header: "Date", render: (r) => formatDate(r.period) },
           ...instituteColumn<(typeof rows)[number]>(showInstitute),
           { key: "count", header: "Receipts", render: (r) => <X k={coll(ctx, r.period, r.period, r.instituteId, showInstitute)}>{r.count}</X> },
           { key: "by", header: "Collected by", render: (r) => <Collectors people={r.collectors} /> },
-          { key: "total", header: "Amount", render: (r) => <X k={coll(ctx, r.period, r.period, r.instituteId, showInstitute)} className="font-semibold">{formatCurrency(r.total)}</X> },
+          { key: "total", header: "Student fees", render: (r) => <X k={coll(ctx, r.period, r.period, r.instituteId, showInstitute)} className="font-semibold">{formatCurrency(r.total)}</X> },
+          { key: "other", header: "Other fees", render: (r) => (r.other ? <OtherLink from={r.period} to={r.period} instituteId={inst(r)}>{formatCurrency(r.other)}</OtherLink> : money(0)) },
+          { key: "grand", header: "Total", render: (r) => <span className="font-semibold">{formatCurrency(r.grand)}</span> },
         ]}
       />
     </>
@@ -309,19 +338,60 @@ const monthEnd = (ym: string) => {
   return `${ym}-${String(new Date(Date.UTC(y, m, 0)).getUTCDate()).padStart(2, "0")}`;
 };
 
-function Monthly({ payments, showInstitute, ctx }: { payments: Payments; showInstitute: boolean; ctx: Ctx }) {
-  const rows = periodRows(payments, showInstitute, 7);
+function Monthly({ payments, others, showInstitute, ctx }: { payments: Payments; others: Others; showInstitute: boolean; ctx: Ctx }) {
+  const rows = periodRows(payments, others, showInstitute, 7);
   const total = rows.reduce((s, r) => s + r.total, 0);
+  const other = rows.reduce((s, r) => s + r.other, 0);
+  const inst = (r: { instituteId: string }) => (showInstitute ? r.instituteId : ctx.f.instituteId);
   return (
     <>
-      <SummaryLine label="Total collected" value={formatCurrency(total)} k={{ kind: "collection", instituteId: ctx.f.instituteId }} />
+      <SummaryLine label="Total collected (student fees)" value={formatCurrency(total)} k={{ kind: "collection", instituteId: ctx.f.instituteId }} />
+      {other > 0 && <p className="-mt-2 mb-4 text-xs text-[var(--color-fg-muted)]">Plus {formatCurrency(other)} other fees (TC etc.) — see the Other fees column.</p>}
       <DataTable rowKey={(r) => r.id} rows={rows} empty="No collections"
         columns={[
           { key: "month", header: "Month", render: (r) => r.period },
           ...instituteColumn<(typeof rows)[number]>(showInstitute),
           { key: "count", header: "Receipts", render: (r) => <X k={coll(ctx, `${r.period}-01`, monthEnd(r.period), r.instituteId, showInstitute)}>{r.count}</X> },
           { key: "by", header: "Collected by", render: (r) => <Collectors people={r.collectors} /> },
-          { key: "total", header: "Amount", render: (r) => <X k={coll(ctx, `${r.period}-01`, monthEnd(r.period), r.instituteId, showInstitute)} className="font-semibold">{formatCurrency(r.total)}</X> },
+          { key: "total", header: "Student fees", render: (r) => <X k={coll(ctx, `${r.period}-01`, monthEnd(r.period), r.instituteId, showInstitute)} className="font-semibold">{formatCurrency(r.total)}</X> },
+          { key: "other", header: "Other fees", render: (r) => (r.other ? <OtherLink from={`${r.period}-01`} to={monthEnd(r.period)} instituteId={inst(r)}>{formatCurrency(r.other)}</OtherLink> : money(0)) },
+          { key: "grand", header: "Total", render: (r) => <span className="font-semibold">{formatCurrency(r.grand)}</span> },
+        ]}
+      />
+    </>
+  );
+}
+
+/** Other-fee receipts (TC, certificates…) in the date range — kept apart from student fees. */
+function OtherFees({ scope, from, to, showInstitute }: { scope: string | null; from: string; to: string; showInstitute: boolean }) {
+  const rows = otherFeeRows(scope, from, to);
+  const total = rows.reduce((s, r) => s + r.amount, 0);
+  return (
+    <>
+      <Card className="mb-4">
+        <CardHeader>
+          <div>
+            <CardTitle>Other fees collected</CardTitle>
+            <CardDescription>
+              {from === to ? formatDate(from) : `${formatDate(from)} – ${formatDate(to)}`} · {rows.length} receipt{rows.length === 1 ? "" : "s"} · not part of any student&apos;s fees
+            </CardDescription>
+          </div>
+        </CardHeader>
+        <p className="text-3xl font-semibold">{formatCurrency(total)}</p>
+      </Card>
+      <DataTable rowKey={(r) => r.id} rows={rows} empty="No other-fee receipts on these dates"
+        columns={[
+          { key: "date", header: "Date", render: (r) => <span className="whitespace-nowrap">{formatDate(r.date)}</span> },
+          ...instituteColumn<(typeof rows)[number]>(showInstitute),
+          { key: "rcp", header: "Receipt #", render: (r) => (
+            <Link href={`/fees/other/${r.id}`} className="font-mono text-xs text-[var(--color-brand)] hover:underline">{r.receiptNo}</Link>
+          )},
+          { key: "name", header: "Name", render: (r) => <span className="font-medium">{r.name}</span> },
+          { key: "cls", header: "Class", render: (r) => r.className || <span className="text-[var(--color-fg-subtle)]">—</span> },
+          { key: "part", header: "Particulars", render: (r) => <span className="text-xs">{r.particulars}</span>, footer: "Total" },
+          { key: "mode", header: "Mode", render: (r) => <Badge tone="info">{r.mode}</Badge> },
+          { key: "amt", header: "Amount", render: (r) => <span className="font-semibold">{formatCurrency(r.amount)}</span>, footer: formatCurrency(total) },
+          { key: "by", header: "Collected by", render: (r) => <span className="text-xs">{r.collectedBy}</span> },
         ]}
       />
     </>

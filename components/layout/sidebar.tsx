@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   LayoutDashboard, Building2, Users, GraduationCap, School, CalendarRange,
-  ReceiptText, HandCoins, Wallet, Landmark, FileBarChart2, Settings, ShieldCheck, BookOpen, LogOut, Loader2,
+  ReceiptText, HandCoins, Wallet, Landmark, FileBarChart2, Settings, ShieldCheck, BookOpen, LogOut, Loader2, FileText,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { PERMISSIONS, ROLES, hasPermission, type Permission } from "@/lib/auth/rbac";
@@ -46,6 +46,7 @@ const groups: { label: string; items: NavItem[] }[] = [
     items: [
       { href: "/fees", label: "Fees", icon: ReceiptText, needs: PERMISSIONS.FEE_READ },
       { href: "/fees/collect", label: "Collect fees", icon: HandCoins, needs: PERMISSIONS.FEE_COLLECT, hideForSuper: true },
+      { href: "/fees/other", label: "Other fee (TC etc.)", icon: FileText, needs: PERMISSIONS.FEE_COLLECT, hideForSuper: true },
       { href: "/expenses", label: "Expenses", icon: Wallet, needs: PERMISSIONS.EXPENSE_READ },
       { href: "/accounts", label: "Bank & cash", icon: Landmark, needs: PERMISSIONS.BANK_READ },
       { href: "/reports", label: "Reports", icon: FileBarChart2, needs: PERMISSIONS.REPORT_VIEW },

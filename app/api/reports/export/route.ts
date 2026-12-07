@@ -7,6 +7,7 @@ import { renderXlsx } from "@/lib/export/xlsx";
 import { classRows, filterAssignments, headRows, studentHeadRows } from "@/lib/reports/fee-heads";
 import { discountRows } from "@/lib/reports/discounts";
 import { receiptRows, todayIST } from "@/lib/reports/receipts";
+import { otherFeeRows, otherReceipts } from "@/lib/reports/other-fees";
 
 export const runtime = "nodejs";
 
@@ -15,6 +16,7 @@ type Format = "csv" | "xlsx" | "pdf";
 const TAB_TITLES: Record<string, string> = {
   daily: "Daily collection",
   receipts: "Daily collection - receipt-wise",
+  other: "Other fees (TC etc.)",
   monthly: "Monthly collection",
   classwise: "Class-wise fees",
   student: "Student-wise fees",
@@ -65,7 +67,15 @@ export async function GET(req: Request) {
   const total = <T,>(xs: T[], f: (x: T) => number) => xs.reduce((s, x) => s + f(x), 0);
 
   let rows: (string | number)[][] = [];
-  if (tab === "receipts") {
+  if (tab === "other") {
+    const isDate = (v: string | null) => !!v && /^\d{4}-\d{2}-\d{2}$/.test(v);
+    const from = isDate(url.searchParams.get("from")) ? url.searchParams.get("from")! : todayIST();
+    const to = isDate(url.searchParams.get("to")) ? url.searchParams.get("to")! : from;
+    const list = otherFeeRows(scope, from, to);
+    rows = [["Date", ...instHead, "Receipt #", "Name", "Class", "Particulars", "Mode", "Amount", "Collected by"]];
+    list.forEach((r) => rows.push([r.date, ...inst(r.instituteId), r.receiptNo, r.name, r.className, r.particulars, r.mode, r.amount, r.collectedBy]));
+    rows.push(["", ...(showInstitute ? [""] : []), "", "", "", "TOTAL", "", total(list, (r) => r.amount), ""]);
+  } else if (tab === "receipts") {
     const isDate = (v: string | null) => !!v && /^\d{4}-\d{2}-\d{2}$/.test(v);
     const from = isDate(url.searchParams.get("from")) ? url.searchParams.get("from")! : todayIST();
     const to = isDate(url.searchParams.get("to")) ? url.searchParams.get("to")! : from;
@@ -77,18 +87,27 @@ export async function GET(req: Request) {
     rows.push(["", ...(showInstitute ? [""] : []), "", "TOTAL", "", "", "", "", total(list, (r) => r.discount), total(list, (r) => r.amount), ""]);
   } else if (tab === "daily" || tab === "monthly") {
     const key = tab === "daily" ? 10 : 7;
-    const map = new Map<string, { period: string; instituteId: string; count: number; total: number; by: Set<string> }>();
-    scopeByInstitute(store.feePayments.values(), scope).filter(isActivePayment).forEach((p) => {
+    const map = new Map<string, { period: string; instituteId: string; count: number; total: number; other: number; by: Set<string> }>();
+    const slot = (p: { paidAt: string; instituteId: string }) => {
       const period = p.paidAt.slice(0, key);
       const k = showInstitute ? `${period}|${p.instituteId}` : period;
-      const cur = map.get(k) ?? { period, instituteId: p.instituteId, count: 0, total: 0, by: new Set<string>() };
-      cur.count += 1; cur.total += p.amount; cur.by.add(collectedBy(p));
+      const cur = map.get(k) ?? { period, instituteId: p.instituteId, count: 0, total: 0, other: 0, by: new Set<string>() };
       map.set(k, cur);
+      return cur;
+    };
+    scopeByInstitute(store.feePayments.values(), scope).filter(isActivePayment).forEach((p) => {
+      const cur = slot(p);
+      cur.count += 1; cur.total += p.amount; cur.by.add(collectedBy(p));
+    });
+    // Other-fee receipts (TC etc.) in their own column, never mixed into student fees.
+    otherReceipts(scope).forEach((p) => {
+      const cur = slot(p);
+      cur.other += p.amount; cur.by.add(collectedBy(p));
     });
     rows = [[
       "Period",
       ...(showInstitute ? ["Institute"] : []),
-      "Receipts", "Collected by", "Amount",
+      "Receipts", "Collected by", "Student fees", "Other fees", "Total",
     ]];
     Array.from(map.values())
       .sort((a, b) => b.period.localeCompare(a.period))
@@ -97,7 +116,7 @@ export async function GET(req: Request) {
         ...(showInstitute ? [instituteName(v.instituteId)] : []),
         v.count,
         Array.from(v.by).filter(Boolean).join(", "),
-        v.total,
+        v.total, v.other, v.total + v.other,
       ]));
   } else if (tab === "classwise") {
     const { heads, rows: students } = studentHeadRows(feeAssignments());
