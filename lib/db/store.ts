@@ -399,6 +399,19 @@ export function assignmentPayments(assignmentId: string): FeePayment[] {
   return Array.from(store.feePayments.values()).filter((p) => p.assignmentId === assignmentId && isActivePayment(p));
 }
 
+/**
+ * True when a receipt is only for fees typed at the counter (TC, ID card…):
+ * every rupee on it is one of the charges it added, with no discount. Such a
+ * receipt should not show the student's yearly payable / paid / balance.
+ */
+export function isOtherFeeOnlyReceipt(p: FeePayment, a: FeeAssignment | undefined): boolean {
+  if (!a || (p.discount ?? 0) > 0 || p.amount <= 0) return false;
+  const added = (a.extraItems ?? [])
+    .filter((e) => e.reason === `Collected on receipt ${p.receiptNo}`)
+    .reduce((sum, e) => sum + e.amount, 0);
+  return added === p.amount;
+}
+
 /** Concessions granted at the collection counter on active receipts. */
 export function counterDiscount(a: FeeAssignment): number {
   return assignmentPayments(a.id).reduce((sum, p) => sum + (p.discount ?? 0), 0);

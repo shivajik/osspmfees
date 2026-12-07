@@ -61,6 +61,7 @@ export function filterAssignments(assignments: FeeAssignment[], f: FeeReportFilt
  * head — the basis of the class-wise, student-wise and head-wise reports.
  */
 export function studentHeadRows(assignments: FeeAssignment[]): { heads: string[]; rows: StudentHeadRow[] } {
+  const included = new Set(assignments.map((a) => a.id));
   const byStudent = new Map<string, StudentHeadRow>();
   const headOrder: string[] = [];
   const seeHead = (h: string) => { if (!headOrder.includes(h)) headOrder.push(h); };
@@ -82,7 +83,12 @@ export function studentHeadRows(assignments: FeeAssignment[]): { heads: string[]
 
     // Same basis as the fee collection page: payable is net of every discount
     // and received is real money only (counter discounts are not cash).
-    row.payable += Math.max(0, a.totalPayable - counterDiscount(a));
+    // A carried-forward previous balance is charged on the older year's row;
+    // count it here only when that older year is not in this report (e.g. a
+    // single-year filter), otherwise its payments would look like overpayment.
+    const prevCounted = (a.carriedFrom ?? []).some((id) => included.has(id));
+    const prev = prevCounted ? 0 : (a.previousBalance ?? 0);
+    row.payable += Math.max(0, a.totalPayable + prev - counterDiscount(a));
     row.received += cashPaid(a);
 
     // Charged heads (structure / custom / extra), with any un-itemised remainder.
@@ -178,3 +184,4 @@ export function headRows(heads: string[], rows: StudentHeadRow[]): HeadRow[] {
     return { head, charged, discount, received, pending, students };
   });
 }
+

@@ -2,7 +2,7 @@ import { notFound, redirect } from "next/navigation";
 import Link from "next/link";
 import { requireUser } from "@/lib/auth/session";
 import { PERMISSIONS, hasPermission, permissionsForRole } from "@/lib/auth/rbac";
-import { store, assignmentBalance, grossPayable, assignmentFees } from "@/lib/db/store";
+import { store, assignmentBalance, grossPayable, assignmentFees, isOtherFeeOnlyReceipt } from "@/lib/db/store";
 import { formatCurrency, formatDate } from "@/lib/utils";
 import { ArrowLeft, Download } from "lucide-react";
 import { PrintButton } from "./_print";
@@ -20,6 +20,8 @@ export default async function ReceiptPage({ params }: { params: Promise<{ id: st
   const student = store.students.get(p.studentId);
   const assn = store.feeAssignments.get(p.assignmentId);
   const fees = assn ? assignmentFees(assn) : undefined;
+  // A TC / ID-card-only receipt shows just what was taken, not the yearly fee.
+  const otherOnly = isOtherFeeOnlyReceipt(p, assn);
   const cls = student ? store.classes.get(student.classId) : undefined;
   const batch = student ? store.batches.get(student.batchId) : undefined;
   const institute = store.institutes.get(p.instituteId);
@@ -97,7 +99,7 @@ export default async function ReceiptPage({ params }: { params: Promise<{ id: st
               <tr key={h.head} className="border-t border-[var(--color-border)]">
                 <td className="px-3 py-3">
                   <div className="font-medium">{h.head}</div>
-                  <div className="text-xs text-[var(--color-fg-muted)]">{fees?.name}</div>
+                  {!otherOnly && <div className="text-xs text-[var(--color-fg-muted)]">{fees?.name}</div>}
                 </td>
                 <td className="px-3 py-3 text-right font-semibold">{formatCurrency(h.amount)}</td>
               </tr>
@@ -121,7 +123,7 @@ export default async function ReceiptPage({ params }: { params: Promise<{ id: st
           </tbody>
         </table>
 
-        {assn && (
+        {assn && !otherOnly && (
           <div className="mt-4 flex justify-end gap-6 text-xs text-[var(--color-fg-muted)]">
             <div>Total payable: <span className="font-medium text-[var(--color-fg)]">{formatCurrency(grossPayable(assn))}</span></div>
             {(assn.previousBalance ?? 0) > 0 && (

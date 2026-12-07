@@ -2,7 +2,7 @@ import { redirect } from "next/navigation";
 import Link from "next/link";
 import { requireUser } from "@/lib/auth/session";
 import { PERMISSIONS, hasPermission, permissionsForRole } from "@/lib/auth/rbac";
-import { assignmentYearId, scopeByInstitute, store, isActivePayment } from "@/lib/db/store";
+import { scopeByInstitute, store, isActivePayment } from "@/lib/db/store";
 import { PageHeader } from "@/components/page-header";
 import { DataTable } from "@/components/ui/table";
 import { Card, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -13,6 +13,7 @@ import { DateParam, InstituteFilter, ParamFilter } from "./_filters";
 import { Explain } from "./_explain";
 import type { ExplainKey } from "@/lib/reports/explain";
 import { receiptRows, todayIST } from "@/lib/reports/receipts";
+import { discountRows } from "@/lib/reports/discounts";
 import {
   classRows, compareClassNames, filterAssignments, headRows, studentHeadRows,
   type StudentHeadRow,
@@ -509,57 +510,14 @@ function Discounts({
   showInstitute: boolean;
   ctx: Ctx;
 }) {
-  const brk = (assignmentId: string): ExplainKey => ({ kind: "assignmentDiscount", assignmentId });
+  const brk = (r: { studentId: string; assignmentIds: string[] }): ExplainKey =>
+    r.assignmentIds.length === 1
+      ? { kind: "assignmentDiscount", assignmentId: r.assignmentIds[0] }
+      : { kind: "student", studentId: r.studentId, yearId: ctx.f.yearId };
   const allKey: ExplainKey = { kind: "discounts", ...ctx.f };
-  const counterByAssignment = new Map<string, typeof payments>();
-  payments.forEach((p) => {
-    if (!p.discount) return;
-    const list = counterByAssignment.get(p.assignmentId) ?? [];
-    list.push(p);
-    counterByAssignment.set(p.assignmentId, list);
-  });
-
-  const rows = assignments
-    .map((a) => {
-      const counterPayments = counterByAssignment.get(a.id) ?? [];
-      const counter = counterPayments.reduce((sum, p) => sum + (p.discount ?? 0), 0);
-      const total = a.discount + counter;
-      if (total <= 0) return null;
-
-      const s = store.students.get(a.studentId);
-      const approvers = new Map<string, string>();
-      const addApprover = (name?: string, id?: string) => {
-        if (!name || approvers.has(name)) return;
-        approvers.set(name, (id ? store.users.get(id)?.role : "") ?? "");
-      };
-      if (a.discount > 0) addApprover(a.discountByName, a.discountBy);
-      counterPayments.forEach((p) => addApprover(p.discountByName, p.discountBy));
-
-      const reasons = Array.from(new Set([
-        a.discount > 0 ? a.discountReason : "",
-        ...counterPayments.map((p) => p.discountReason ?? ""),
-      ].filter(Boolean))) as string[];
-
-      return {
-        id: a.id,
-        studentId: a.studentId,
-        instituteId: a.instituteId,
-        name: s?.name ?? "—",
-        adm: s?.admissionNo ?? "",
-        cls: s ? store.classes.get(s.classId)?.name ?? "" : "",
-        year: store.academicYears.get(assignmentYearId(a))?.name ?? "—",
-        structure: a.discount,
-        counter,
-        total,
-        approvers: Array.from(approvers, ([name, role]) => ({ name, role })),
-        reasons,
-      };
-    })
-    .filter((r): r is NonNullable<typeof r> => r !== null)
-    .sort((a, b) => b.total - a.total);
-
+  const rows = discountRows(assignments, payments);
   const total = rows.reduce((sum, r) => sum + r.total, 0);
-  const students = new Set(rows.map((r) => `${r.adm}|${r.instituteId}`)).size;
+  const students = rows.length;
 
   return (
     <>
@@ -567,7 +525,7 @@ function Discounts({
         <CardHeader>
           <div>
             <CardTitle>Total discount given</CardTitle>
-            <CardDescription>{students} student{students === 1 ? "" : "s"} · {rows.length} assignment{rows.length === 1 ? "" : "s"}</CardDescription>
+            <CardDescription>{students} student{students === 1 ? "" : "s"}</CardDescription>
           </div>
         </CardHeader>
         <p className="text-3xl font-semibold text-sky-600"><X k={allKey}>{formatCurrency(total)}</X></p>
@@ -579,12 +537,12 @@ function Discounts({
           { key: "name", header: "Student", render: (r) => (
             <div>
               <X k={{ kind: "student", studentId: r.studentId, yearId: ctx.f.yearId }} className="font-medium">{r.name}</X>
-              <div className="text-xs text-[var(--color-fg-muted)]">{[r.cls, r.year].filter(Boolean).join(" · ")}</div>
+              <div className="text-xs text-[var(--color-fg-muted)]">{[r.cls, r.years.join(", ")].filter(Boolean).join(" · ")}</div>
             </div>
           )},
-          { key: "struct", header: "On assignment", render: (r) => r.structure > 0 ? <X k={brk(r.id)}>{formatCurrency(r.structure)}</X> : <span className="text-[var(--color-fg-subtle)]">—</span> },
-          { key: "counter", header: "At counter", render: (r) => r.counter > 0 ? <X k={brk(r.id)}>{formatCurrency(r.counter)}</X> : <span className="text-[var(--color-fg-subtle)]">—</span>, footer: "Total" },
-          { key: "total", header: "Total discount", render: (r) => <X k={brk(r.id)} className="font-semibold text-sky-600">{formatCurrency(r.total)}</X>, footer: <X k={allKey}>{formatCurrency(total)}</X> },
+          { key: "struct", header: "On assignment", render: (r) => r.structure > 0 ? <X k={brk(r)}>{formatCurrency(r.structure)}</X> : <span className="text-[var(--color-fg-subtle)]">—</span> },
+          { key: "counter", header: "At counter", render: (r) => r.counter > 0 ? <X k={brk(r)}>{formatCurrency(r.counter)}</X> : <span className="text-[var(--color-fg-subtle)]">—</span>, footer: "Total" },
+          { key: "total", header: "Total discount", render: (r) => <X k={brk(r)} className="font-semibold text-sky-600">{formatCurrency(r.total)}</X>, footer: <X k={allKey}>{formatCurrency(total)}</X> },
           { key: "by", header: "Approved by", render: (r) => <Collectors people={r.approvers} /> },
           { key: "why", header: "Reason", render: (r) => (
             r.reasons.length ? <span className="text-xs">{r.reasons.join(" · ")}</span> : <span className="text-[var(--color-fg-subtle)]">—</span>

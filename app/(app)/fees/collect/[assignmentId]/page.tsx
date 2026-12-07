@@ -39,7 +39,9 @@ export default async function CollectPaymentPage({ params }: { params: Promise<{
       <PageHeader
         title={`Collect fee — ${student?.name ?? "Student"}`}
         description={
-          previousDue > 0
+          balance <= 0
+            ? "Fees are fully paid — enter only the other fee being taken now (TC, ID card…)."
+            : previousDue > 0
             ? `Outstanding ₹${balance.toLocaleString("en-IN")} — includes ₹${previousDue.toLocaleString("en-IN")} carried forward from earlier years`
             : `Outstanding balance: ₹${balance.toLocaleString("en-IN")}`
         }
