@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth/session";
 import { PERMISSIONS, hasPermission, permissionsForRole } from "@/lib/auth/rbac";
-import { store, assignmentFees, grossPayable, assignmentBalance } from "@/lib/db/store";
+import { store, assignmentFees, grossPayable, assignmentBalance, isOtherFeeOnlyReceipt } from "@/lib/db/store";
 import { renderReceiptPdf } from "@/lib/export/pdf";
 
 export const runtime = "nodejs";
@@ -50,8 +50,8 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
       reference: p.reference,
       cashier: p.createdByName,
     },
-    structureName: fees?.name,
-    totals: assn ? {
+    structureName: isOtherFeeOnlyReceipt(p, assn) ? undefined : fees?.name,
+    totals: assn && !isOtherFeeOnlyReceipt(p, assn) ? {
       payable: grossPayable(assn),
       paid: assn.totalPaid,
       balance: assignmentBalance(assn),

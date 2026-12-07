@@ -47,7 +47,9 @@ export function CollectFeeForm({
   const [discount, setDiscount] = useState<number>(0);
   const [headAmounts, setHeadAmounts] = useState<Record<string, string>>(() => allocate(allHeads, balance));
   // Fees typed at the counter (ID card, TC, uniform…): charged and paid now.
-  const [others, setOthers] = useState<{ head: string; amount: string }[]>([]);
+  // Nothing owed = this visit is only for other fees, so start with one row open.
+  const onlyOther = balance <= 0;
+  const [others, setOthers] = useState<{ head: string; amount: string }[]>(onlyOther ? [{ head: "", amount: "" }] : []);
   const otherList = others
     .map((o) => ({ head: o.head.trim(), amount: Number(o.amount) || 0 }))
     .filter((o) => o.head && o.amount > 0);
@@ -104,7 +106,8 @@ export function CollectFeeForm({
       >
         <input type="hidden" name="assignmentId" value={assignmentId} />
 
-        <div className="sm:col-span-2">
+        {onlyOther && <input type="hidden" name="amount" value="0" />}
+        {!onlyOther && <div className="sm:col-span-2">
           <Field label="Payment type">
             <div className="flex gap-2">
               <button
@@ -123,9 +126,9 @@ export function CollectFeeForm({
               </button>
             </div>
           </Field>
-        </div>
+        </div>}
 
-        <Field label="Amount received *" hint={`Max ${inr(Math.max(0, balance - safeDiscount))}`}>
+        {!onlyOther && <Field label="Amount received *" hint={`Max ${inr(Math.max(0, balance - safeDiscount))}`}>
           <Input
             name="amount" type="number" min="0" max={Math.max(0, balance - safeDiscount)} step="1" required={balance > 0}
             value={Number.isFinite(amount) ? String(amount) : ""}
@@ -133,7 +136,7 @@ export function CollectFeeForm({
             // displays more than the outstanding balance.
             onChange={(e) => applyAmount(Math.min(Math.max(Number(e.target.value) || 0, 0), Math.max(0, balance - safeDiscount)))}
           />
-        </Field>
+        </Field>}
         <Field label="Mode *">
           <Select name="mode" value={mode} onChange={(e) => setMode(e.target.value as Mode)}>
             <option value="CASH">Cash</option>
@@ -196,7 +199,7 @@ export function CollectFeeForm({
 
         <div className="sm:col-span-2">
           <Field
-            label="Other fees (optional)"
+            label={onlyOther ? "Other fees *" : "Other fees (optional)"}
             hint="Any fee not in the list above — e.g. ID card, Uniform, TC. Type the name and amount; it is added to this student and paid on this receipt."
           >
             <div className="flex flex-col gap-2 rounded-md border border-dashed border-[var(--color-border-strong)] p-3">
@@ -228,6 +231,7 @@ export function CollectFeeForm({
           <input type="hidden" name="otherFees" value={JSON.stringify(otherList)} />
         </div>
 
+        {!onlyOther && <>
         <Field label="Discount / concession" hint="Counts as fees paid — no money is received">
           <Input
             name="discount" type="number" min="0" max={balance} step="1"
@@ -242,7 +246,14 @@ export function CollectFeeForm({
         <Field label="Discount reason / approved by" hint="Your name is recorded as the approver">
           <Input name="discountReason" maxLength={160} placeholder="Sibling concession" />
         </Field>
+        </>}
 
+        {onlyOther ? (
+        <div className="sm:col-span-2 flex items-center justify-between rounded-md border border-[var(--color-border)] bg-[var(--color-surface-2)] p-3 text-sm">
+          <span className="font-medium">Total to take now</span>
+          <span className="font-semibold">{inr(otherTotal)}</span>
+        </div>
+        ) : (
         <div className="sm:col-span-2 rounded-md border border-[var(--color-border)] bg-[var(--color-surface-2)] p-3 text-sm">
           {previousDue > 0 && (
             <>
@@ -284,6 +295,7 @@ export function CollectFeeForm({
             <span className={`font-semibold ${remaining === 0 ? "text-emerald-600" : "text-amber-600"}`}>{inr(remaining)}</span>
           </div>
         </div>
+        )}
 
         <Field label="Payment date *" hint="Change only when entering a receipt late">
           <Input name="paidOn" type="date" required defaultValue={today} max={today} />
