@@ -24,6 +24,8 @@ export function ChangePasswordForm() {
       body: JSON.stringify({ currentPassword: cur, newPassword: next }),
     }));
     setBusy(false);
+    // A dropped connection comes back from withMinDelay as { error } instead of a Response.
+    if (!(res instanceof Response)) return setErr("Could not reach the server — please try again");
     if (!res.ok) {
       const data = await res.json().catch(() => ({}));
       setErr(data.error ?? "Failed");

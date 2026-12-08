@@ -3,7 +3,7 @@ import { PageHeader } from "@/components/page-header";
 import { StatCard } from "@/components/stat-card";
 import { Card, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { CollectionChart } from "@/components/collection-chart";
+import { CollectionChart } from "@/components/collection-chart-lazy";
 import { store, scopeByInstitute, isActivePayment, assignmentBalance } from "@/lib/db/store";
 import { formatCurrency, formatDate } from "@/lib/utils";
 import { Wallet, ReceiptText, GraduationCap, Landmark, Building2, TrendingUp, AlertTriangle, Users } from "lucide-react";

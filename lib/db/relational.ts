@@ -1,4 +1,5 @@
 import "server-only";
+import { createHash } from "node:crypto";
 import { store } from "@/lib/db/store";
 
 /**
@@ -313,6 +314,14 @@ const WAVES: string[][] = [
 ];
 
 let inFlight: Promise<MirrorResult[]> = Promise.resolve([]);
+
+/**
+ * Fingerprint of every row this instance has already written, per table, so a
+ * save only re-sends the rows that changed (one receipt → a few rows, not the
+ * whole database). A fresh instance starts empty and writes everything once.
+ */
+const written = new Map<string, Map<string, string>>();
+const fingerprint = (row: Row) => createHash("sha1").update(JSON.stringify(row)).digest("base64");
 let lastReport: { at: string; results: MirrorResult[] } | null = null;
 
 /** Most recent mirror outcome (for diagnostics via /api/admin/sync). */
@@ -325,7 +334,7 @@ export function lastMirrorReport() {
  * Returns a per-table report; failures are logged, never thrown, so a mirror
  * problem cannot block a user action — but it IS visible via /api/admin/sync.
  */
-export function mirrorToTables(): Promise<MirrorResult[]> {
+export function mirrorToTables(options?: { full?: boolean }): Promise<MirrorResult[]> {
   const c = cfg();
   if (!c) return Promise.resolve([]);
 
@@ -353,14 +362,28 @@ export function mirrorToTables(): Promise<MirrorResult[]> {
             console.error(`[relational-mirror] MISSING TABLE ${name}`);
             return;
           }
-          const projected = rows.map((r) => project(r, cols.get(name)));
-          const { written, errors } = await upsert(c.url, c.key, name, projected);
+          const seen = written.get(name) ?? new Map<string, string>();
+          const changed: { row: Row; id: string; fp: string }[] = [];
+          for (const r of rows) {
+            const row = project(r, cols.get(name));
+            const id = String(row.id ?? "");
+            const fp = fingerprint(row);
+            if (!options?.full && id && seen.get(id) === fp) continue;
+            changed.push({ row, id, fp });
+          }
+          const { written: count, errors } = await upsert(c.url, c.key, name, changed.map((x) => x.row));
           const ok = errors.length === 0;
+          // Only remember rows once the whole table went through; on errors the
+          // next save retries everything that changed.
+          if (ok) {
+            for (const x of changed) if (x.id) seen.set(x.id, x.fp);
+            written.set(name, seen);
+          }
           if (!ok) console.error(`[relational-mirror] ${name}: ${errors.join(" | ")}`);
           report.push({
             table: name,
             rows: rows.length,
-            written,
+            written: count,
             ok,
             error: ok ? undefined : errors.join(" | "),
           });

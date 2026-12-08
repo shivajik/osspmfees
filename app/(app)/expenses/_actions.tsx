@@ -1,4 +1,5 @@
 "use client";
+import { withMinDelay } from "@/lib/utils";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Plus, FolderCog, Pencil, Trash2 } from "lucide-react";
@@ -118,7 +119,7 @@ export function NewExpenseButton({ categories, accounts }: { categories: Cat[]; 
             e.preventDefault();
             const fd = new FormData(e.currentTarget);
             setPending(true); setError(null);
-            const r = await createExpense(fd);
+            const r = await withMinDelay(createExpense(fd), 0);
             setPending(false);
             if (r?.error) return setError(r.error);
             setOpen(false); router.refresh();
@@ -161,7 +162,7 @@ export function EditExpenseButton({
             e.preventDefault();
             const fd = new FormData(e.currentTarget);
             setPending(true); setError(null);
-            const r = await updateExpense(fd);
+            const r = await withMinDelay(updateExpense(fd), 0);
             setPending(false);
             if (r?.error) return setError(r.error);
             setOpen(false); router.refresh();
@@ -187,7 +188,7 @@ export function CategoryManagerButton({
 
   const run = async (fn: (fd: FormData) => Promise<{ error?: string } | void>, fd: FormData) => {
     setPending(true); setError(null);
-    const r = await fn(fd);
+    const r = await withMinDelay(fn(fd), 0);
     setPending(false);
     if (r?.error) {
       setError(r.error);

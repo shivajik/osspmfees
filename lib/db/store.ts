@@ -194,6 +194,14 @@ export type Store = {
   auditLogs: AuditLog[];
 };
 
+/** A Map that counts its writes, so indexes built from it know when they are stale. */
+export class VersionedMap<K, V> extends Map<K, V> {
+  version = 0;
+  set(k: K, v: V) { this.version++; return super.set(k, v); }
+  delete(k: K) { this.version++; return super.delete(k); }
+  clear() { this.version++; super.clear(); }
+}
+
 const g = globalThis as unknown as { __ledgerly_store?: Store };
 
 function seed(): Store {
@@ -286,6 +294,8 @@ function seed(): Store {
 export const store: Store = g.__ledgerly_store ?? (g.__ledgerly_store = seed());
 // A process that started before other receipts existed has no map for them yet.
 store.otherReceipts ??= new Map();
+// Payments live in a write-counting map so the per-assignment index stays correct.
+if (!(store.feePayments instanceof VersionedMap)) store.feePayments = new VersionedMap(store.feePayments);
 
 type StoreState = Omit<Store, "receiptCounter" | "voucherCounter" | "auditLogs"> & {
   receiptCounter: number;
@@ -413,9 +423,30 @@ export function isActivePayment(p: FeePayment): boolean {
   return !p.voidedAt;
 }
 
+/**
+ * Payments grouped by assignment. Reports call `assignmentPayments` several
+ * times for every assignment; scanning every receipt each time made a report
+ * cost (assignments × receipts). Rebuilt whenever the payments map changes
+ * (add, delete, reload). Reversals flip `voidedAt` in place, so activity is
+ * checked on every read instead of being baked into the index.
+ */
+let paymentIndex: { map: Map<string, FeePayment>; version: number; byAssignment: Map<string, FeePayment[]> } | null = null;
+function paymentsByAssignment(): Map<string, FeePayment[]> {
+  const map = store.feePayments;
+  const version = map instanceof VersionedMap ? map.version : -1;
+  if (paymentIndex && version >= 0 && paymentIndex.map === map && paymentIndex.version === version) return paymentIndex.byAssignment;
+  const byAssignment = new Map<string, FeePayment[]>();
+  for (const p of map.values()) {
+    const list = byAssignment.get(p.assignmentId);
+    if (list) list.push(p); else byAssignment.set(p.assignmentId, [p]);
+  }
+  paymentIndex = { map, version, byAssignment };
+  return byAssignment;
+}
+
 /** Active payments on an assignment. */
 export function assignmentPayments(assignmentId: string): FeePayment[] {
-  return Array.from(store.feePayments.values()).filter((p) => p.assignmentId === assignmentId && isActivePayment(p));
+  return (paymentsByAssignment().get(assignmentId) ?? []).filter(isActivePayment);
 }
 
 /**

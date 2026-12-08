@@ -52,7 +52,6 @@ export async function POST(req: Request) {
 
   user.failedLoginCount = 0;
   user.lockedUntil = null;
-  await createSession(user);
   pushAudit({
     instituteId: user.instituteId,
     actorId: user.id,
@@ -62,6 +61,8 @@ export async function POST(req: Request) {
     entityId: user.id,
     ip: ip ?? undefined,
   });
-  await saveStore({ mirror: false });
+  // createSession saves the store (session, reset counters and the audit entry
+  // above) — one upload of the snapshot per login instead of two.
+  await createSession(user);
   return NextResponse.json({ ok: true });
 }
