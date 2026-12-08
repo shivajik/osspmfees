@@ -260,6 +260,18 @@ export async function findFresh<T>(get: () => T | undefined): Promise<T | undefi
   return get();
 }
 
+/**
+ * The relational mirror (copying everything into Student, FeePayment, … tables)
+ * is only a reporting copy — the app never reads it. Running it after every
+ * save, with every fresh server instance re-sending every row, used up the
+ * database's disk-IO budget and kept requests alive until Vercel's 300 s
+ * limit. It now runs only when MIRROR_TABLES=1 is set; a super admin can
+ * still run a full sync by hand at /api/admin/sync.
+ */
+function scheduleMirror() {
+  if (process.env.MIRROR_TABLES === "1") after(() => mirrorToTables());
+}
+
 /** Thrown when another instance saved first; nothing of this request was written. */
 export class SaveConflictError extends Error {
   constructor() {
@@ -305,7 +317,7 @@ async function saveNow(options?: { mirror?: boolean }): Promise<void> {
       loadedRev = rev;
       perf("save", t0, `(build ${Math.round(tSend - t0)}ms, upload ${Math.round(performance.now() - tSend)}ms, ${done.changed}/${done.total} parts)`);
       await writeMarker(cfg, rev);
-      if (options?.mirror !== false) after(() => mirrorToTables());
+      if (options?.mirror !== false) scheduleMirror();
       return;
     }
   }
@@ -370,7 +382,7 @@ async function saveNow(options?: { mirror?: boolean }): Promise<void> {
   // Scheduled via `after()` rather than awaited: mirroring the full dataset across
   // 15 tables can take many seconds, and none of it should hold up the user's action.
   if (options?.mirror === false) return;
-  after(() => mirrorToTables());
+  scheduleMirror();
 }
 
 
