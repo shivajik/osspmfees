@@ -68,9 +68,17 @@ function headers(key: string, extra?: HeadersInit): Headers {
  * since. The short TTL skips even that check for back-to-back calls within
  * one page render.
  */
-const LOAD_TTL_MS = 2_000;
+const LOAD_TTL_MS = 5_000;
 let loadedAt = 0;
 let loadedRev: string | null = null;
+/**
+ * The change marker other instances poll. It lives in its own tiny row
+ * (id = 'rev'): reading `state->>rev` from the big 'main' row made Postgres
+ * unpack the whole multi-MB value on every check, which overloaded the
+ * database (statement timeouts, code 57014). `undefined` = not read yet.
+ */
+const MARKER_ID = "rev";
+let seenMarker: string | null | undefined = undefined;
 /**
  * Hand-run SQL (sql/*.sql) edits the snapshot without changing `rev`, so a
  * full reload still happens at least this often — such edits show up within a
@@ -80,22 +88,58 @@ const FULL_RELOAD_MS = 60_000;
 let fullAt = 0;
 let loading: Promise<void> | null = null;
 
+/**
+ * Every database call gets a time limit. Without one, a call that never
+ * answers held its request — and every save queued behind it on the same
+ * server instance — until Vercel killed the function about a minute later.
+ * Now it fails after 15 s and the form shows "please try again".
+ */
+const DB_TIMEOUT_MS = 15_000;
+async function supabaseFetch(url: string, init: RequestInit): Promise<Response> {
+  const t0 = performance.now();
+  try {
+    return await fetch(url, { ...init, signal: AbortSignal.timeout(DB_TIMEOUT_MS) });
+  } catch (error) {
+    const path = url.replace(/^https?:\/\/[^/]+/, "").split("?")[0];
+    console.error(`[persistence] ${init.method ?? "GET"} ${path} failed after ${Math.round(performance.now() - t0)}ms: ${(error as Error).name} ${(error as Error).message}`);
+    throw error;
+  }
+}
+
 /** One log line per load / save, so Vercel Logs show where the time goes. */
 const perf = (what: string, t0: number, extra = "") =>
   console.log(`[perf] ${what} ${Math.round(performance.now() - t0)}ms${extra ? ` ${extra}` : ""}`);
 
 const newRev = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 
-async function remoteRev(cfg: { url: string; key: string }): Promise<string | null | undefined> {
-  const response = await fetch(
-    `${cfg.url}/rest/v1/ledgerly_app_state?id=eq.${STATE_ID}&select=rev:state->>rev`,
+/** The marker row's value; null when it does not exist yet, undefined on any error. */
+async function remoteMarker(cfg: { url: string; key: string }): Promise<string | null | undefined> {
+  const response = await supabaseFetch(
+    `${cfg.url}/rest/v1/ledgerly_app_state?id=eq.${MARKER_ID}&select=state`,
     { headers: headers(cfg.key), cache: "no-store" },
-  );
+  ).catch(() => null);
   // Any problem → undefined, which forces a full load (the old, safe path).
-  if (!response.ok) return undefined;
-  const rows = (await response.json().catch(() => null)) as Array<{ rev?: string | null }> | null;
+  if (!response?.ok) return undefined;
+  const rows = (await response.json().catch(() => null)) as Array<{ state?: { rev?: unknown } }> | null;
   if (!rows) return undefined;
-  return rows[0]?.rev ?? null;
+  const rev = rows[0]?.state?.rev;
+  return typeof rev === "string" ? rev : null;
+}
+
+/** Tells other instances that a save happened. Best effort: they also reload every minute. */
+async function writeMarker(cfg: { url: string; key: string }, rev: string): Promise<void> {
+  try {
+    const response = await supabaseFetch(`${cfg.url}/rest/v1/ledgerly_app_state`, {
+      method: "POST",
+      headers: headers(cfg.key, { Prefer: "resolution=merge-duplicates,return=minimal" }),
+      body: JSON.stringify({ id: MARKER_ID, state: { rev } }),
+      cache: "no-store",
+    });
+    if (!response.ok) console.error("[persistence] marker write failed:", response.status, (await response.text()).slice(0, 200));
+    else seenMarker = rev;
+  } catch {
+    // logged by supabaseFetch
+  }
 }
 
 /**
@@ -120,7 +164,7 @@ async function fetchParts(cfg: { url: string; key: string }, index: Record<strin
   const need = Object.entries(index).filter(([id, hash]) => partHashes.get(id) !== hash || !partData.has(id)).map(([id]) => id);
   for (let i = 0; i < need.length; i += 60) {
     const ids = need.slice(i, i + 60).map((id) => `"${id.replace(/"/g, '""')}"`).join(",");
-    const response = await fetch(
+    const response = await supabaseFetch(
       `${cfg.url}/rest/v1/ledgerly_app_parts?id=in.(${encodeURIComponent(ids)})&select=id,data,hash`,
       { headers: headers(cfg.key), cache: "no-store" },
     );
@@ -140,17 +184,17 @@ async function fetchParts(cfg: { url: string; key: string }, index: Record<strin
 }
 
 async function fetchStore(cfg: { url: string; key: string }): Promise<void> {
-  if (loadedRev && Date.now() - fullAt < FULL_RELOAD_MS) {
-    const t0 = performance.now();
-    const rev = await remoteRev(cfg);
-    perf("load:rev-check", t0, rev && rev === loadedRev ? "unchanged" : "changed");
-    if (rev && rev === loadedRev) return; // nothing changed — keep the in-process copy
+  const t0 = performance.now();
+  const marker = await remoteMarker(cfg);
+  if (seenMarker !== undefined && marker !== undefined && Date.now() - fullAt < FULL_RELOAD_MS) {
+    perf("load:rev-check", t0, marker === seenMarker ? "unchanged" : "changed");
+    if (marker === seenMarker) return; // nothing changed — keep the in-process copy
   }
   const tFull = performance.now();
 
   // A save can land between reading the header and its parts; then read again.
   for (let attempt = 0; attempt < 3; attempt++) {
-    const response = await fetch(
+    const response = await supabaseFetch(
       `${cfg.url}/rest/v1/ledgerly_app_state?id=eq.${STATE_ID}&select=state`,
       { headers: headers(cfg.key), cache: "no-store" },
     );
@@ -174,6 +218,8 @@ async function fetchStore(cfg: { url: string; key: string }): Promise<void> {
     perf("load:full", tFull, state.format === STATE_FORMAT ? "(parts)" : "(single row)");
     fullAt = Date.now();
     loadedRev = typeof state.rev === "string" ? state.rev : null;
+    // Read before 'main', so a save landing in between still looks "changed" next time.
+    seenMarker = marker;
     return;
   }
   if (loadedAt > 0 || partHashes.size > 0) throw new Error("Unable to load application data (changed while reading)");
@@ -191,7 +237,7 @@ export async function loadStore(options?: { force?: boolean }): Promise<void> {
   if (!options?.force && Date.now() - loadedAt < LOAD_TTL_MS) return;
   if (loading) return loading;
 
-  if (options?.force) loadedRev = null;
+  if (options?.force) { loadedRev = null; seenMarker = undefined; }
   loading = fetchStore(cfg)
     .then(() => {
       loadedAt = Date.now();
@@ -258,6 +304,7 @@ async function saveNow(options?: { mirror?: boolean }): Promise<void> {
       loadedAt = Date.now();
       loadedRev = rev;
       perf("save", t0, `(build ${Math.round(tSend - t0)}ms, upload ${Math.round(performance.now() - tSend)}ms, ${done.changed}/${done.total} parts)`);
+      await writeMarker(cfg, rev);
       if (options?.mirror !== false) after(() => mirrorToTables());
       return;
     }
@@ -269,7 +316,7 @@ async function saveNow(options?: { mirror?: boolean }): Promise<void> {
     // another instance saved in between, this matches no row and nothing is
     // written — instead of silently erasing that other save.
     const expected = loadedRev === null ? "is.null" : `eq.${encodeURIComponent(loadedRev)}`;
-    response = await fetch(
+    response = await supabaseFetch(
       `${cfg.url}/rest/v1/ledgerly_app_state?id=eq.${STATE_ID}&state->>rev=${expected}&select=id`,
       {
         method: "PATCH",
@@ -282,7 +329,7 @@ async function saveNow(options?: { mirror?: boolean }): Promise<void> {
       // The database refused the revision filter itself (not a conflict). Never
       // let that block every save: fall back to the old unconditional write.
       console.error("[persistence] revision check rejected:", (await response.text()).slice(0, 300));
-      response = await fetch(`${cfg.url}/rest/v1/ledgerly_app_state`, {
+      response = await supabaseFetch(`${cfg.url}/rest/v1/ledgerly_app_state`, {
         method: "POST",
         headers: headers(cfg.key, { Prefer: "resolution=merge-duplicates,return=minimal" }),
         body: JSON.stringify({ id: STATE_ID, state }),
@@ -299,7 +346,7 @@ async function saveNow(options?: { mirror?: boolean }): Promise<void> {
     }
   } else {
     // Nothing loaded yet in this instance (first boot / empty table): plain upsert.
-    response = await fetch(`${cfg.url}/rest/v1/ledgerly_app_state`, {
+    response = await supabaseFetch(`${cfg.url}/rest/v1/ledgerly_app_state`, {
       method: "POST",
       headers: headers(cfg.key, { Prefer: "resolution=merge-duplicates,return=minimal" }),
       body: JSON.stringify({ id: STATE_ID, state }),
@@ -313,6 +360,7 @@ async function saveNow(options?: { mirror?: boolean }): Promise<void> {
   loadedAt = Date.now();
   loadedRev = rev;
   forgetParts(); // the single row now holds everything; parts are rewritten in full next time
+  await writeMarker(cfg, rev);
   perf("save", t0, `(build ${Math.round(tSend - t0)}ms, upload ${Math.round(performance.now() - tSend)}ms, single row)`);
 
   // Also project the state into the real relational tables (Student, FeePayment, ...)
@@ -340,7 +388,7 @@ async function saveParts(
   const changed = parts.filter((p) => partHashes.get(p.id) !== p.hash);
   // Parts are already JSON text; splice them in rather than re-serialising.
   const partsJson = changed.map((p) => `${JSON.stringify(p.id)}:{"data":${p.json},"hash":${JSON.stringify(p.hash)}}`).join(",");
-  const response = await fetch(`${cfg.url}/rest/v1/rpc/ledgerly_save`, {
+  const response = await supabaseFetch(`${cfg.url}/rest/v1/rpc/ledgerly_save`, {
     method: "POST",
     headers: headers(cfg.key),
     body: `{"expected_rev":${JSON.stringify(loadedRev)},"header":${JSON.stringify(header)},"parts":{${partsJson}}}`,

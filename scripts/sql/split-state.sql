@@ -51,6 +51,9 @@ begin
   end loop;
 
   update ledgerly_app_state set state = header where id = 'main';
+  -- The small row other app instances poll to notice a save.
+  insert into ledgerly_app_state (id, state) values ('rev', jsonb_build_object('rev', header->>'rev'))
+  on conflict (id) do update set state = excluded.state;
   return true;
 end;
 $$;
@@ -100,6 +103,8 @@ begin
 
   st := jsonb_set(st, '{rev}', to_jsonb('flat-' || floor(extract(epoch from clock_timestamp()) * 1000)::text));
   update ledgerly_app_state set state = st where id = 'main';
+  insert into ledgerly_app_state (id, state) values ('rev', jsonb_build_object('rev', st->>'rev'))
+  on conflict (id) do update set state = excluded.state;
   return 'flattened';
 end;
 $$;

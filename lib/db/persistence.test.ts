@@ -8,7 +8,7 @@ mock.module("next/server", { namedExports: { after: () => {} } });
 mock.module(pathToFileURL(path.resolve("lib/db/relational.ts")).href, { namedExports: { mirrorToTables: async () => [] } });
 
 // scripts/sql/split-state.sql not run: the old single-row save path.
-const { installFakeSupabase } = await import("./fake-supabase");
+const { installFakeSupabase, otherInstanceSaved } = await import("./fake-supabase");
 const db = installFakeSupabase(false);
 
 const { store } = await import("@/lib/db/store");
@@ -20,7 +20,7 @@ test("a stale instance cannot overwrite another instance's save", async () => {
   await loadStore({ force: true });
 
   // Another instance saves a new receipt counter after we loaded.
-  db.row!.state = { ...db.row!.state, receiptCounter: 5000, rev: "other-instance" };
+  otherInstanceSaved(db, { ...db.row!.state, receiptCounter: 5000, rev: "other-instance" });
 
   // We change something on our stale copy and try to save.
   store.receiptCounter = 1234;
@@ -39,12 +39,12 @@ test("a stale instance cannot overwrite another instance's save", async () => {
 test("unchanged data is not downloaded again", async () => {
   await loadStore({ force: true });
   const before = db.fullLoads;
-  await new Promise((r) => setTimeout(r, 2100)); // past the short in-process TTL
+  await new Promise((r) => setTimeout(r, 5100)); // past the in-process TTL
   await loadStore();
   assert.equal(db.fullLoads, before, "only the revision was checked");
 
-  db.row!.state = { ...db.row!.state, rev: "changed-elsewhere" };
-  await new Promise((r) => setTimeout(r, 2100));
+  otherInstanceSaved(db, { ...db.row!.state, rev: "changed-elsewhere" });
+  await new Promise((r) => setTimeout(r, 5100));
   await loadStore();
   assert.equal(db.fullLoads, before + 1, "a changed revision triggers a full load");
 });
