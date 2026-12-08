@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth/session";
 import { PERMISSIONS, hasPermission, permissionsForRole } from "@/lib/auth/rbac";
 import { store, assignmentFees, grossPayable, assignmentBalance, isOtherFeeOnlyReceipt } from "@/lib/db/store";
+import { findFresh } from "@/lib/db/persistence";
 import { renderReceiptPdf } from "@/lib/export/pdf";
 
 export const runtime = "nodejs";
@@ -13,7 +14,7 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
   if (!hasPermission(permissionsForRole(user.role), PERMISSIONS.FEE_READ)) {
     return new NextResponse("Forbidden", { status: 403 });
   }
-  const p = store.feePayments.get(id);
+  const p = await findFresh(() => store.feePayments.get(id));
   if (!p) return new NextResponse("Not found", { status: 404 });
   if (user.instituteId && p.instituteId !== user.instituteId) {
     return new NextResponse("Not found", { status: 404 });

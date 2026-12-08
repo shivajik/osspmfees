@@ -3,6 +3,7 @@ import Link from "next/link";
 import { requireUser } from "@/lib/auth/session";
 import { PERMISSIONS, hasPermission, permissionsForRole } from "@/lib/auth/rbac";
 import { store, assignmentBalance, grossPayable, assignmentFees, isOtherFeeOnlyReceipt } from "@/lib/db/store";
+import { findFresh } from "@/lib/db/persistence";
 import { formatCurrency, formatDate } from "@/lib/utils";
 import { ArrowLeft, Download } from "lucide-react";
 import { PrintButton } from "./_print";
@@ -13,7 +14,7 @@ export default async function ReceiptPage({ params }: { params: Promise<{ id: st
   const user = await requireUser();
   if (!hasPermission(permissionsForRole(user.role), PERMISSIONS.FEE_READ)) redirect("/dashboard");
 
-  const p = store.feePayments.get(id);
+  const p = await findFresh(() => store.feePayments.get(id));
   if (!p) notFound();
   if (user.instituteId && p.instituteId !== user.instituteId) notFound();
 

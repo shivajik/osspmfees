@@ -3,6 +3,7 @@ import { after } from "next/server";
 import { exportStoreState, importStoreState, store } from "@/lib/db/store";
 import { REFRESH_TTL_SECONDS } from "@/lib/auth/jwt";
 import { mirrorToTables } from "@/lib/db/relational";
+import { assembleState, splitState, STATE_FORMAT } from "@/lib/db/parts";
 import { isProd } from "@/lib/env";
 
 const STATE_ID = "main";
@@ -79,6 +80,10 @@ const FULL_RELOAD_MS = 60_000;
 let fullAt = 0;
 let loading: Promise<void> | null = null;
 
+/** One log line per load / save, so Vercel Logs show where the time goes. */
+const perf = (what: string, t0: number, extra = "") =>
+  console.log(`[perf] ${what} ${Math.round(performance.now() - t0)}ms${extra ? ` ${extra}` : ""}`);
+
 const newRev = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 
 async function remoteRev(cfg: { url: string; key: string }): Promise<string | null | undefined> {
@@ -93,26 +98,85 @@ async function remoteRev(cfg: { url: string; key: string }): Promise<string | nu
   return rows[0]?.rev ?? null;
 }
 
+/**
+ * Split storage (see lib/db/parts.ts). Once scripts/sql/split-state.sql has
+ * been run, 'main' holds only a header and the data lives in
+ * ledgerly_app_parts. These remember what the database holds, so a load
+ * fetches only parts that changed and a save uploads only parts that changed.
+ */
+const partHashes = new Map<string, string>();
+/** Each part as JSON text (see Part.json) — a private copy of what the database holds. */
+const partData = new Map<string, string>();
+/** Whether the ledgerly_save() database function exists ("unknown" until tried). */
+let splitSupported: "unknown" | "yes" | "no" = "unknown";
+
+function forgetParts() {
+  partHashes.clear();
+  partData.clear();
+}
+
+/** Downloads the parts a header lists that this instance does not already hold. */
+async function fetchParts(cfg: { url: string; key: string }, index: Record<string, string>): Promise<boolean> {
+  const need = Object.entries(index).filter(([id, hash]) => partHashes.get(id) !== hash || !partData.has(id)).map(([id]) => id);
+  for (let i = 0; i < need.length; i += 60) {
+    const ids = need.slice(i, i + 60).map((id) => `"${id.replace(/"/g, '""')}"`).join(",");
+    const response = await fetch(
+      `${cfg.url}/rest/v1/ledgerly_app_parts?id=in.(${encodeURIComponent(ids)})&select=id,data,hash`,
+      { headers: headers(cfg.key), cache: "no-store" },
+    );
+    if (!response.ok) throw new Error(`Unable to load application data (${response.status})`);
+    const rows = (await response.json()) as Array<{ id: string; data: unknown[]; hash: string }>;
+    for (const r of rows) {
+      // A part newer than the header we read means a save landed in between.
+      if (r.hash !== index[r.id]) return false;
+      partData.set(r.id, JSON.stringify(r.data));
+      partHashes.set(r.id, r.hash);
+    }
+  }
+  for (const id of Array.from(partData.keys())) {
+    if (!(id in index)) { partData.delete(id); partHashes.delete(id); }
+  }
+  return Object.entries(index).every(([id, hash]) => partHashes.get(id) === hash);
+}
+
 async function fetchStore(cfg: { url: string; key: string }): Promise<void> {
   if (loadedRev && Date.now() - fullAt < FULL_RELOAD_MS) {
+    const t0 = performance.now();
     const rev = await remoteRev(cfg);
+    perf("load:rev-check", t0, rev && rev === loadedRev ? "unchanged" : "changed");
     if (rev && rev === loadedRev) return; // nothing changed — keep the in-process copy
   }
+  const tFull = performance.now();
 
-  const response = await fetch(
-    `${cfg.url}/rest/v1/ledgerly_app_state?id=eq.${STATE_ID}&select=state`,
-    { headers: headers(cfg.key), cache: "no-store" },
-  );
-  if (!response.ok) throw new Error(`Unable to load application data (${response.status})`);
+  // A save can land between reading the header and its parts; then read again.
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const response = await fetch(
+      `${cfg.url}/rest/v1/ledgerly_app_state?id=eq.${STATE_ID}&select=state`,
+      { headers: headers(cfg.key), cache: "no-store" },
+    );
+    if (!response.ok) throw new Error(`Unable to load application data (${response.status})`);
 
-  const rows = (await response.json()) as Array<{ state?: unknown }>;
-  if (rows[0]?.state) {
-    importStoreState(rows[0].state);
+    const rows = (await response.json()) as Array<{ state?: Record<string, unknown> }>;
+    const state = rows[0]?.state;
+    if (!state) break;
+
+    let full: Record<string, unknown>;
+    if (state.format === STATE_FORMAT && state.parts && typeof state.parts === "object") {
+      if (!(await fetchParts(cfg, state.parts as Record<string, string>))) continue;
+      full = assembleState(state, partData);
+      splitSupported = "yes";
+    } else {
+      // Old single-row format (or flattened by hand): everything is in 'main'.
+      full = state;
+      forgetParts();
+    }
+    importStoreState(full);
+    perf("load:full", tFull, state.format === STATE_FORMAT ? "(parts)" : "(single row)");
     fullAt = Date.now();
-    const rev = (rows[0].state as { rev?: unknown }).rev;
-    loadedRev = typeof rev === "string" ? rev : null;
+    loadedRev = typeof state.rev === "string" ? state.rev : null;
     return;
   }
+  if (loadedAt > 0 || partHashes.size > 0) throw new Error("Unable to load application data (changed while reading)");
 
   // Empty table: seed it. Called directly (not through the save queue) because
   // this can run inside a save's own conflict reload.
@@ -136,6 +200,18 @@ export async function loadStore(options?: { force?: boolean }): Promise<void> {
       loading = null;
     });
   return loading;
+}
+
+/**
+ * Looks a record up, and if this instance does not have it, reloads from the
+ * database once and looks again. A record saved a moment ago by another server
+ * instance then opens instead of showing "404 not found".
+ */
+export async function findFresh<T>(get: () => T | undefined): Promise<T | undefined> {
+  const found = get();
+  if (found !== undefined || !config()) return found;
+  await loadStore({ force: true });
+  return get();
 }
 
 /** Thrown when another instance saved first; nothing of this request was written. */
@@ -170,9 +246,22 @@ async function saveNow(options?: { mirror?: boolean }): Promise<void> {
   const cfg = config();
   if (!cfg) return;
 
+  const t0 = performance.now();
   pruneExpired();
   const rev = newRev();
   const state = { ...exportStoreState(), rev };
+  const tSend = performance.now();
+
+  if (loadedAt > 0 && splitSupported !== "no") {
+    const done = await saveParts(cfg, state, rev);
+    if (done) {
+      loadedAt = Date.now();
+      loadedRev = rev;
+      perf("save", t0, `(build ${Math.round(tSend - t0)}ms, upload ${Math.round(performance.now() - tSend)}ms, ${done.changed}/${done.total} parts)`);
+      if (options?.mirror !== false) after(() => mirrorToTables());
+      return;
+    }
+  }
 
   let response: Response;
   if (loadedAt > 0) {
@@ -223,6 +312,8 @@ async function saveNow(options?: { mirror?: boolean }): Promise<void> {
   }
   loadedAt = Date.now();
   loadedRev = rev;
+  forgetParts(); // the single row now holds everything; parts are rewritten in full next time
+  perf("save", t0, `(build ${Math.round(tSend - t0)}ms, upload ${Math.round(performance.now() - tSend)}ms, single row)`);
 
   // Also project the state into the real relational tables (Student, FeePayment, ...)
   // so every entity is queryable/reportable outside the snapshot.
@@ -234,3 +325,50 @@ async function saveNow(options?: { mirror?: boolean }): Promise<void> {
   after(() => mirrorToTables());
 }
 
+
+/**
+ * Saves through ledgerly_save(): only parts whose content changed, with the
+ * same compare-and-swap on `rev` as the single-row save. Returns null when the
+ * database function is not installed (the caller then saves the old way).
+ */
+async function saveParts(
+  cfg: { url: string; key: string },
+  state: Record<string, unknown>,
+  rev: string,
+): Promise<{ changed: number; total: number } | null> {
+  const { header, parts } = splitState(state);
+  const changed = parts.filter((p) => partHashes.get(p.id) !== p.hash);
+  // Parts are already JSON text; splice them in rather than re-serialising.
+  const partsJson = changed.map((p) => `${JSON.stringify(p.id)}:{"data":${p.json},"hash":${JSON.stringify(p.hash)}}`).join(",");
+  const response = await fetch(`${cfg.url}/rest/v1/rpc/ledgerly_save`, {
+    method: "POST",
+    headers: headers(cfg.key),
+    body: `{"expected_rev":${JSON.stringify(loadedRev)},"header":${JSON.stringify(header)},"parts":{${partsJson}}}`,
+    cache: "no-store",
+  });
+
+  if (response.status === 404 || response.status === 400) {
+    // Function not installed yet (or a different signature): keep the old way.
+    const detail = (await response.text()).slice(0, 300);
+    if (splitSupported === "yes") throw new Error(`Unable to save application data (${response.status}): ${detail}`);
+    if (!/PGRST202|Could not find the function|does not exist/i.test(detail)) {
+      console.error("[persistence] split save rejected, using single row:", detail);
+    }
+    splitSupported = "no";
+    return null;
+  }
+  if (!response.ok) {
+    throw new Error(`Unable to save application data (${response.status}): ${(await response.text()).slice(0, 300)}`);
+  }
+  const ok = (await response.json().catch(() => null)) as boolean | null;
+  if (ok !== true) {
+    await loadStore({ force: true });
+    throw new SaveConflictError();
+  }
+  splitSupported = "yes";
+  for (const p of parts) {
+    partHashes.set(p.id, p.hash);
+    partData.set(p.id, p.json);
+  }
+  return { changed: changed.length, total: parts.length };
+}

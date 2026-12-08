@@ -4,6 +4,7 @@ import { ArrowLeft } from "lucide-react";
 import { requireUser } from "@/lib/auth/session";
 import { PERMISSIONS, hasPermission, permissionsForRole } from "@/lib/auth/rbac";
 import { store } from "@/lib/db/store";
+import { findFresh } from "@/lib/db/persistence";
 import { formatCurrency, formatDate } from "@/lib/utils";
 import { PrintButton } from "../../receipts/[id]/_print";
 import { ReverseOtherButton } from "../_reverse";
@@ -11,7 +12,7 @@ import { ReverseOtherButton } from "../_reverse";
 export default async function OtherReceiptPage({ params }: { params: Promise<{ id: string }> }) {
   const user = await requireUser();
   const { id } = await params;
-  const r = store.otherReceipts.get(id);
+  const r = await findFresh(() => store.otherReceipts.get(id));
   if (!r || (user.instituteId && r.instituteId !== user.instituteId)) notFound();
   const institute = store.institutes.get(r.instituteId);
   const account = store.accounts.get(r.accountId);
