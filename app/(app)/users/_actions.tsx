@@ -215,7 +215,7 @@ export function EditUserButton({
             e.preventDefault();
             const fd = new FormData(e.currentTarget);
             setPending(true); setError(null);
-            const r = await updateUser(fd);
+            const r = await withMinDelay(updateUser(fd), 0);
             setPending(false);
             if (r?.error) return setError(r.error);
             setOpen(false);

@@ -1,4 +1,5 @@
 "use client";
+import { withMinDelay } from "@/lib/utils";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
@@ -56,7 +57,7 @@ export function EditStudentButton({
             e.preventDefault();
             const fd = new FormData(e.currentTarget);
             setPending(true); setError(null);
-            const r = await updateStudent(fd);
+            const r = await withMinDelay(updateStudent(fd), 0);
             setPending(false);
             if (r?.error) return setError(r.error);
             setOpen(false); router.refresh();
@@ -137,7 +138,7 @@ export function NewStudentButton({
             e.preventDefault();
             const fd = new FormData(e.currentTarget);
             setPending(true); setError(null);
-            const r = await createStudent(fd);
+            const r = await withMinDelay(createStudent(fd), 0);
             setPending(false);
             // Student created but the fee step failed: close, and say what to fix.
             if (r?.error && r.studentId) { toast.error(r.error); setOpen(false); return router.refresh(); }

@@ -19,7 +19,18 @@ export function uid(prefix = "id") {
 }
 
 /** Keeps a loading spinner visible for at least `ms` even if the action resolves faster, so it's never just an imperceptible flash. */
+/** Shown when a server action throws — e.g. a save that lost a race with another user. */
+export const SAVE_FAILED = "Could not save — someone else saved at the same moment, or the connection dropped. Nothing was saved; please try again.";
+
+/**
+ * Runs a server action with a minimum spinner time. A thrown action (production
+ * hides its message) resolves to `{ error }` instead of rejecting, so a form
+ * shows the problem instead of spinning forever.
+ */
 export async function withMinDelay<T>(promise: Promise<T>, ms = 400): Promise<T> {
-  const [result] = await Promise.all([promise, new Promise((r) => setTimeout(r, ms))]);
+  const [result] = await Promise.all([
+    promise.catch(() => ({ error: SAVE_FAILED }) as T),
+    new Promise((r) => setTimeout(r, ms)),
+  ]);
   return result;
 }

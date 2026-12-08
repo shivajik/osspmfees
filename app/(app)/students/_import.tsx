@@ -5,7 +5,7 @@ import { Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/dialog";
 import { Input, Select, Field } from "@/components/ui/input";
-import { formatCurrency } from "@/lib/utils";
+import { formatCurrency, withMinDelay } from "@/lib/utils";
 import { importStudents } from "./import-actions";
 import type { ImportSummary } from "@/lib/import/types";
 
@@ -22,7 +22,7 @@ export function ImportStudentsButton({ years }: { years: { id: string; name: str
     const fd = new FormData(form);
     fd.set("dryRun", dryRun ? "1" : "0");
     setPending(true); setError(null);
-    const r = await importStudents(fd);
+    const r = await withMinDelay(importStudents(fd), 0);
     setPending(false);
     if (r.error) { setResult(null); setError(r.error); return; }
     setResult(r);

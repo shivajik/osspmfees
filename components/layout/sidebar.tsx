@@ -100,6 +100,9 @@ export function Sidebar({ role, permissions }: { role: string; permissions: stri
                     <li key={it.href}>
                       <Link
                         href={it.href}
+                        // Every page is rendered per request (auth + data load); prefetching
+                        // ~10 menu links on each view multiplied the server work for nothing.
+                        prefetch={false}
                         className={cn(
                           "flex items-center gap-2.5 rounded-md px-3 py-1.5 text-sm transition-colors",
                           active

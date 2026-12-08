@@ -15,7 +15,7 @@ export async function GET() {
   const user = await requireRole(ROLES.SUPER_ADMIN);
 
   await loadStore();
-  const report = await mirrorToTables();
+  const report = await mirrorToTables({ full: true });
 
   const configured = Boolean(process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY);
   const failed = report.filter((r) => !r.ok);

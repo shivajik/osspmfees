@@ -1,4 +1,5 @@
 "use client";
+import { withMinDelay } from "@/lib/utils";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Pencil, Plus } from "lucide-react";
@@ -37,7 +38,7 @@ export function NewAccountButton({
             e.preventDefault();
             const fd = new FormData(e.currentTarget);
             setPending(true); setError(null);
-            const r = await createAccount(fd);
+            const r = await withMinDelay(createAccount(fd), 0);
             setPending(false);
             if (r?.error) return setError(r.error);
             setOpen(false); router.refresh();
@@ -109,7 +110,7 @@ export function EditAccountButton({
             e.preventDefault();
             const fd = new FormData(e.currentTarget);
             setPending(true); setError(null);
-            const r = await updateAccount(fd);
+            const r = await withMinDelay(updateAccount(fd), 0);
             setPending(false);
             if (r?.error) return setError(r.error);
             setOpen(false); router.refresh();
