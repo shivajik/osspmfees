@@ -5,6 +5,8 @@
  */
 export interface FakeDb {
   row: { id: string; state: Record<string, unknown> } | null;
+  /** The tiny 'rev' marker row other instances poll; null = not created yet. */
+  marker: string | null;
   parts: Map<string, { data: unknown; hash: string }>;
   /** false = scripts/sql/split-state.sql not run yet (RPC answers 404). */
   rpc: boolean;
@@ -16,7 +18,7 @@ export interface FakeDb {
 export function installFakeSupabase(rpc: boolean): FakeDb {
   process.env.SUPABASE_URL = "https://db.test";
   process.env.SUPABASE_SERVICE_ROLE_KEY = "test-key";
-  const db: FakeDb = { row: null, parts: new Map(), rpc, fullLoads: 0, partRowsFetched: 0, lastSavedParts: 0 };
+  const db: FakeDb = { row: null, marker: null, parts: new Map(), rpc, fullLoads: 0, partRowsFetched: 0, lastSavedParts: 0 };
   const json = (v: unknown) => new Response(JSON.stringify(v), { status: 200 });
 
   globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
@@ -46,13 +48,18 @@ export function installFakeSupabase(rpc: boolean): FakeDb {
     }
 
     // ledgerly_app_state
+    const rowId = (url.searchParams.get("id") ?? "").replace(/^eq\./, "");
+    if (method === "GET" && rowId === "rev") return json(db.marker === null ? [] : [{ state: { rev: db.marker } }]);
     if (method === "GET") {
       if (!db.row) return json([]);
-      if (url.searchParams.get("select") === "rev:state->>rev") return json([{ rev: db.row.state.rev ?? null }]);
       db.fullLoads++;
       return json([{ state: structuredClone(db.row.state) }]);
     }
     const body = JSON.parse(String(init?.body));
+    if (method === "POST" && body.id === "rev") {
+      db.marker = body.state.rev;
+      return new Response(null, { status: 201 });
+    }
     if (method === "POST") {
       db.row = { id: body.id, state: body.state };
       return new Response(null, { status: 201 });
@@ -67,4 +74,10 @@ export function installFakeSupabase(rpc: boolean): FakeDb {
   }) as typeof fetch;
 
   return db;
+}
+
+/** What another server instance's save looks like from here: new data plus a new marker. */
+export function otherInstanceSaved(db: FakeDb, state: Record<string, unknown>) {
+  db.row = { id: "main", state };
+  db.marker = String(state.rev ?? `other-${Date.now()}`);
 }

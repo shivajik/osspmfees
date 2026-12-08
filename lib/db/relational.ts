@@ -208,7 +208,7 @@ async function liveColumns(base: string, key: string): Promise<Map<string, Set<s
   if (columnsCache && Date.now() - columnsCache.at < 60_000) return columnsCache.map;
   const map = new Map<string, Set<string>>();
   try {
-    const res = await fetch(`${base}/rest/v1/`, { headers: headers(key), cache: "no-store" });
+    const res = await fetch(`${base}/rest/v1/`, { headers: headers(key), cache: "no-store", signal: AbortSignal.timeout(20_000) });
     if (res.ok) {
       const spec = (await res.json()) as {
         definitions?: Record<string, { properties?: Record<string, unknown> }>;
@@ -240,6 +240,8 @@ async function post(base: string, key: string, table: string, rows: Row[]): Prom
     headers: headers(key, { Prefer: "resolution=merge-duplicates,return=minimal" }),
     body: JSON.stringify(rows),
     cache: "no-store",
+    // Runs in the background after the response; never let it hang the instance.
+    signal: AbortSignal.timeout(30_000),
   });
   if (!res.ok) throw new Error(`${res.status} ${(await res.text()).slice(0, 400)}`);
 }
@@ -269,7 +271,10 @@ async function upsert(
         const batchMessage = (batchError as Error).message;
         // Permission / missing-table errors fail identically for every row —
         // don't hammer the API with N single-row retries.
-        if (/^(401|403|404)\b/.test(batchMessage)) {
+        // 409 = a row points at a parent the table does not have (FK) or a
+        // unique clash; retrying row by row fired hundreds of requests per save
+        // and helped overload the database, so those are reported, not retried.
+        if (/^(401|403|404|409)\b/.test(batchMessage)) {
           errors.push(batchMessage);
           return;
         }
@@ -373,12 +378,11 @@ export function mirrorToTables(options?: { full?: boolean }): Promise<MirrorResu
           }
           const { written: count, errors } = await upsert(c.url, c.key, name, changed.map((x) => x.row));
           const ok = errors.length === 0;
-          // Only remember rows once the whole table went through; on errors the
-          // next save retries everything that changed.
-          if (ok) {
-            for (const x of changed) if (x.id) seen.set(x.id, x.fp);
-            written.set(name, seen);
-          }
+          // Remember what was sent even if some rows were rejected: resending the
+          // same rejected rows on every save only adds load. A full re-sync
+          // (/api/admin/sync) still sends everything.
+          for (const x of changed) if (x.id) seen.set(x.id, x.fp);
+          written.set(name, seen);
           if (!ok) console.error(`[relational-mirror] ${name}: ${errors.join(" | ")}`);
           report.push({
             table: name,
