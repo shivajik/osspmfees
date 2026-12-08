@@ -4,6 +4,7 @@ import { ArrowLeft, Building2, GraduationCap, Landmark, ReceiptText, TrendingUp,
 import { requireUser } from "@/lib/auth/session";
 import { ROLES } from "@/lib/auth/rbac";
 import { store, scopeByInstitute, netPayable, assignmentBalance, isActivePayment } from "@/lib/db/store";
+import { findFresh } from "@/lib/db/persistence";
 import { PageHeader } from "@/components/page-header";
 import { StatCard } from "@/components/stat-card";
 import { Card, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -16,7 +17,7 @@ export default async function InstituteDetailPage({ params }: { params: Promise<
   if (user.role !== ROLES.SUPER_ADMIN) redirect("/dashboard");
 
   const { id } = await params;
-  const institute = store.institutes.get(id);
+  const institute = await findFresh(() => store.institutes.get(id));
   if (!institute) notFound();
 
   const students = scopeByInstitute(store.students.values(), id);

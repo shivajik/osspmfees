@@ -3,6 +3,7 @@ import Link from "next/link";
 import { requireUser } from "@/lib/auth/session";
 import { PERMISSIONS, hasPermission, permissionsForRole } from "@/lib/auth/rbac";
 import { store, studentLedger, isActivePayment } from "@/lib/db/store";
+import { findFresh } from "@/lib/db/persistence";
 import { AddChargeButton, EditPaymentButton, RemoveChargeButton, ReversePaymentButton } from "../../_actions";
 import { PageHeader } from "@/components/page-header";
 import { DataTable } from "@/components/ui/table";
@@ -17,7 +18,7 @@ export default async function StudentLedgerPage({ params }: { params: Promise<{ 
   if (!hasPermission(perms, PERMISSIONS.FEE_READ)) redirect("/dashboard");
 
   const { id } = await params;
-  const student = store.students.get(id);
+  const student = await findFresh(() => store.students.get(id));
   if (!student) notFound();
   if (user.instituteId && student.instituteId !== user.instituteId) redirect("/fees");
 

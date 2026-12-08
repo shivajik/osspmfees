@@ -4,6 +4,7 @@ import { ArrowLeft } from "lucide-react";
 import { requireUser } from "@/lib/auth/session";
 import { PERMISSIONS, hasPermission, permissionsForRole } from "@/lib/auth/rbac";
 import { store, assignmentBalance, assignmentHeadOutstanding, previousDue as previousDueOf } from "@/lib/db/store";
+import { findFresh } from "@/lib/db/persistence";
 import { PageHeader } from "@/components/page-header";
 import { CollectFeeForm } from "./_form";
 
@@ -14,7 +15,7 @@ export default async function CollectPaymentPage({ params }: { params: Promise<{
   if (!user.instituteId) redirect("/fees");
 
   const { assignmentId } = await params;
-  const assignment = store.feeAssignments.get(assignmentId);
+  const assignment = await findFresh(() => store.feeAssignments.get(assignmentId));
   if (!assignment || assignment.instituteId !== user.instituteId) notFound();
   if (assignment.carriedForwardTo) redirect("/fees");
 

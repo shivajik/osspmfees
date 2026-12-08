@@ -7,34 +7,9 @@ import path from "node:path";
 mock.module("next/server", { namedExports: { after: () => {} } });
 mock.module(pathToFileURL(path.resolve("lib/db/relational.ts")).href, { namedExports: { mirrorToTables: async () => [] } });
 
-process.env.SUPABASE_URL = "https://db.test";
-process.env.SUPABASE_SERVICE_ROLE_KEY = "test-key";
-
-/** A one-row fake of the ledgerly_app_state table, honouring the filters persistence uses. */
-const db: { row: { id: string; state: Record<string, unknown> } | null; fullLoads: number } = { row: null, fullLoads: 0 };
-globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
-  const url = new URL(String(input));
-  const method = init?.method ?? "GET";
-  const json = (v: unknown) => new Response(JSON.stringify(v), { status: 200 });
-  if (method === "GET") {
-    if (!db.row) return json([]);
-    if (url.searchParams.get("select") === "rev:state->>rev") return json([{ rev: db.row.state.rev ?? null }]);
-    db.fullLoads++;
-    return json([{ state: structuredClone(db.row.state) }]);
-  }
-  const body = JSON.parse(String(init?.body));
-  if (method === "POST") {
-    db.row = { id: body.id, state: body.state };
-    return new Response(null, { status: 201 });
-  }
-  // PATCH with compare-and-swap on state->>rev
-  const want = url.searchParams.get("state->>rev");
-  const current = (db.row?.state.rev as string | undefined) ?? null;
-  const matches = want === "is.null" ? current === null : want === `eq.${current}`;
-  if (!db.row || !matches) return json([]);
-  db.row.state = body.state;
-  return json([{ id: db.row.id }]);
-}) as typeof fetch;
+// scripts/sql/split-state.sql not run: the old single-row save path.
+const { installFakeSupabase } = await import("./fake-supabase");
+const db = installFakeSupabase(false);
 
 const { store } = await import("@/lib/db/store");
 const { loadStore, saveStore, SaveConflictError } = await import("@/lib/db/persistence");
