@@ -28,7 +28,7 @@ export default async function FeesPage({
 
   const sp = await searchParams;
   const scope = user.instituteId;
-  const params = parseListParams(sp, { filterKeys: scope ? ["status", "academicYearId", "classId", "discount"] : ["status", "academicYearId", "classId", "discount", "instituteId"] });
+  const params = parseListParams(sp, { filterKeys: scope ? ["status", "academicYearId", "classId", "discount", "feeHead"] : ["status", "academicYearId", "classId", "discount", "feeHead", "instituteId"] });
 
   const canCollect = hasPermission(perms, PERMISSIONS.FEE_COLLECT) && !!scope;
   const canAdjust = hasPermission(perms, PERMISSIONS.FEE_ADJUST) && !!scope;
@@ -46,6 +46,7 @@ export default async function FeesPage({
     if (params.filters.classId && s?.classId !== params.filters.classId) return false;
     if (params.filters.discount === "yes" && totalDiscount(a) <= 0) return false;
     if (params.filters.discount === "no" && totalDiscount(a) > 0) return false;
+    if (params.filters.feeHead && !assignmentFees(a).items.some((i) => i.head === params.filters.feeHead)) return false;
     if (!q) return true;
     return (
       (s?.name ?? "").toLowerCase().includes(q) ||
@@ -53,6 +54,8 @@ export default async function FeesPage({
     );
   });
   const pageData = paginate(assignments, params.page, params.pageSize);
+  const headOptions = Array.from(new Set(allAssignments.flatMap((a) => assignmentFees(a).items.map((i) => i.head))))
+    .sort((a, b) => a.localeCompare(b));
   const structures = scopeByInstitute(store.feeStructures.values(), scope);
   const payments = scopeByInstitute(store.feePayments.values(), scope)
     .sort((a, b) => b.paidAt.localeCompare(a.paidAt))
@@ -163,6 +166,10 @@ export default async function FeesPage({
           {
             key: "classId", label: "Class",
             options: classOptions.map((c) => ({ value: c.id, label: c.name })),
+          },
+          {
+            key: "feeHead", label: "Fee head",
+            options: headOptions.map((h) => ({ value: h, label: h })),
           },
           {
             key: "discount", label: "Discount",
