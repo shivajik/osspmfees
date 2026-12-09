@@ -16,6 +16,20 @@ const schema = z.object({
   instituteId: z.string().optional().or(z.literal("")),
 });
 
+const normName = (s: string) => s.trim().replace(/\s+/g, " ").toLowerCase();
+const normNo = (s?: string) => (s ?? "").replace(/[\s-]/g, "").toLowerCase();
+
+/** Stops a second record for the same account: same name, or same account number, in one institute. */
+function findClash(instituteId: string, name: string, accountNo?: string, exceptId?: string): string | null {
+  const no = normNo(accountNo);
+  for (const a of store.accounts.values()) {
+    if (a.id === exceptId || a.instituteId !== instituteId) continue;
+    if (normName(a.name) === normName(name)) return "Account name already used";
+    if (no && normNo(a.accountNo) === no) return `Account number already added as "${a.name}"`;
+  }
+  return null;
+}
+
 export async function createAccount(fd: FormData): Promise<{ error?: string } | void> {
   const user = await requireUser();
   const perms = permissionsForRole(user.role);
@@ -30,11 +44,8 @@ export async function createAccount(fd: FormData): Promise<{ error?: string } | 
   if (isSuper && !store.institutes.has(instituteId)) return { error: "Invalid institute" };
 
   const d = parsed.data;
-  for (const a of store.accounts.values()) {
-    if (a.instituteId === instituteId && a.name.toLowerCase() === d.name.toLowerCase()) {
-      return { error: "Account name already used" };
-    }
-  }
+  const clash = findClash(instituteId, d.name, d.accountNo);
+  if (clash) return { error: clash };
   const id = uid("ac");
   store.accounts.set(id, {
     id, instituteId, name: d.name, type: d.type,
@@ -72,11 +83,8 @@ export async function updateAccount(fd: FormData): Promise<{ error?: string } | 
   if (!isSuper && acc.instituteId !== user.instituteId) return { error: "Not authorized" };
 
   const d = parsed.data;
-  for (const a of store.accounts.values()) {
-    if (a.id !== acc.id && a.instituteId === acc.instituteId && a.name.toLowerCase() === d.name.toLowerCase()) {
-      return { error: "Account name already used" };
-    }
-  }
+  const clash = findClash(acc.instituteId, d.name, d.accountNo, acc.id);
+  if (clash) return { error: clash };
 
   const before = { name: acc.name, type: acc.type, bankName: acc.bankName, accountNo: acc.accountNo, ifsc: acc.ifsc };
   acc.name = d.name;
