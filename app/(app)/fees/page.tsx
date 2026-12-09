@@ -18,6 +18,7 @@ import { Card, CardHeader, CardTitle, CardDescription } from "@/components/ui/ca
 import { ListToolbar } from "@/components/list-toolbar";
 import { Pagination } from "@/components/pagination";
 import { parseListParams, paginate } from "@/lib/list-params";
+import { headRows, studentHeadRows } from "@/lib/reports/fee-heads";
 
 export default async function FeesPage({
   searchParams,
@@ -92,6 +93,20 @@ export default async function FeesPage({
   const totalDiscountGiven = assignments.reduce((s, a) => s + totalDiscount(a), 0);
   const totalOutstanding = assignments.reduce((s, a) => s + assignmentBalance(a), 0);
 
+  // A fee head is picked: show that head's own figures, worked out exactly as
+  // the head-wise report does, so the two screens always agree.
+  const head = params.filters.feeHead;
+  const headTotal = head ? headRows([head], studentHeadRows(assignments).rows)[0] : null;
+  const headFor = (a: (typeof assignments)[number]) => {
+    const r = studentHeadRows([a]).rows[0];
+    return {
+      charged: r?.chargedByHead[head!] ?? 0,
+      discount: r?.discountByHead[head!] ?? 0,
+      received: r?.receivedByHead[head!] ?? 0,
+      pending: r?.pendingByHead[head!] ?? 0,
+    };
+  };
+
   return (
     <>
       <PageHeader
@@ -115,6 +130,30 @@ export default async function FeesPage({
         }
       />
 
+      {headTotal ? (
+      <div className="mb-6 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
+        <Card>
+          <CardHeader><div><CardTitle>{head} charged</CardTitle><CardDescription>Before discount</CardDescription></div></CardHeader>
+          <p className="text-2xl font-semibold">{formatCurrency(headTotal.charged)}</p>
+        </Card>
+        <Card>
+          <CardHeader><div><CardTitle>Discount</CardTitle><CardDescription>On {head} at the counter</CardDescription></div></CardHeader>
+          <p className="text-2xl font-semibold text-sky-600">{formatCurrency(headTotal.discount)}</p>
+        </Card>
+        <Card>
+          <CardHeader><div><CardTitle>Received</CardTitle><CardDescription>Paid against {head}</CardDescription></div></CardHeader>
+          <p className="text-2xl font-semibold text-emerald-600">{formatCurrency(headTotal.received)}</p>
+        </Card>
+        <Card>
+          <CardHeader><div><CardTitle>Pending</CardTitle><CardDescription>{head} yet to collect</CardDescription></div></CardHeader>
+          <p className="text-2xl font-semibold text-amber-600">{formatCurrency(headTotal.pending)}</p>
+        </Card>
+        <Card>
+          <CardHeader><div><CardTitle>Students pending</CardTitle><CardDescription>With {head} due</CardDescription></div></CardHeader>
+          <p className="text-2xl font-semibold">{headTotal.students}</p>
+        </Card>
+      </div>
+      ) : (
       <div className="mb-6 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
         <Card>
           <CardHeader><div><CardTitle>Total payable</CardTitle><CardDescription>After discount, incl. previous balance</CardDescription></div></CardHeader>
@@ -137,6 +176,7 @@ export default async function FeesPage({
           <p className="text-2xl font-semibold text-amber-600">{formatCurrency(totalOutstanding)}</p>
         </Card>
       </div>
+      )}
 
       {allAssignments.length === 0 && (
         <Card className="mb-6">
@@ -208,6 +248,21 @@ export default async function FeesPage({
           }},
           { key: "year", header: "Year", render: (r) => store.academicYears.get(assignmentYearId(r))?.name ?? "—" },
           { key: "fs", header: "Structure", render: (r) => assignmentFees(r).name },
+          ...(head ? [{
+            key: "head",
+            header: head,
+            render: (r: (typeof assignments)[number]) => {
+              const h = headFor(r);
+              return (
+                <div className="text-xs">
+                  <div>Charged <span className="font-medium">{formatCurrency(h.charged)}</span></div>
+                  {h.discount > 0 && <div className="text-sky-600">Discount {formatCurrency(h.discount)}</div>}
+                  <div className="text-emerald-600">Paid {formatCurrency(h.received)}</div>
+                  <div className="font-medium text-amber-600">Pending {formatCurrency(h.pending)}</div>
+                </div>
+              );
+            },
+          }] : []),
           { key: "prev", header: "Previous balance", render: (r) => (
             <span className={(r.previousBalance ?? 0) > 0 ? "font-medium text-orange-600" : "text-[var(--color-fg-subtle)]"}>
               {formatCurrency(r.previousBalance ?? 0)}
