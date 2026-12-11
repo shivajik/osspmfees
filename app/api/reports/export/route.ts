@@ -182,6 +182,8 @@ export async function GET(req: Request) {
     });
     rows = [["Category", "Vouchers", "Amount"]];
     map.forEach((v, cid) => rows.push([store.expenseCategories.get(cid)?.name ?? "", v.count, v.total]));
+    const cats = Array.from(map.values());
+    rows.push(["TOTAL", total(cats, (v) => v.count), total(cats, (v) => v.total)]);
   } else if (tab === "cashbook" || tab === "bank") {
     const type = tab === "cashbook" ? "CASH" : "BANK";
     const accIds = new Set(scopeByInstitute(store.accounts.values(), scope).filter((a) => a.type === type).map((a) => a.id));
