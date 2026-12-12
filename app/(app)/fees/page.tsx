@@ -12,7 +12,9 @@ import {
   EditAssignmentButton, EditStructureButton, EditPaymentButton, ReversePaymentButton,
 } from "./_actions";
 import Link from "next/link";
-import { CreditCard } from "lucide-react";
+import { CreditCard, Plus } from "lucide-react";
+import { otherReceipts } from "@/lib/reports/other-fees";
+import { todayIST } from "@/lib/reports/receipts";
 import { DeleteButton } from "@/components/delete-button";
 import { Card, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { ListToolbar } from "@/components/list-toolbar";
@@ -92,6 +94,10 @@ export default async function FeesPage({
   const totalPrevious = assignments.reduce((s, a) => s + (a.previousBalance ?? 0), 0);
   const totalDiscountGiven = assignments.reduce((s, a) => s + totalDiscount(a), 0);
   const totalOutstanding = assignments.reduce((s, a) => s + assignmentBalance(a), 0);
+  // Standalone other-fee receipts (TC etc.): kept apart from student fees, so
+  // they get their own card and never change the figures above.
+  const others = otherReceipts(scope ?? (params.filters.instituteId || null));
+  const totalOther = others.reduce((s, r) => s + r.amount, 0);
 
   // A fee head is picked: show that head's own figures, worked out exactly as
   // the head-wise report does, so the two screens always agree.
@@ -126,6 +132,14 @@ export default async function FeesPage({
             {canWriteStructure && (
               <NewStructureButton classes={classOptions} years={yearOptions} divisions={divisionOptions} />
             )}
+            {canCollect && (
+              <Link
+                href="/fees/other"
+                className="inline-flex h-9 items-center justify-center gap-2 rounded-md border border-[var(--color-border)] bg-[var(--color-surface-2)] px-4 text-sm font-medium text-[var(--color-fg)] transition-colors hover:bg-[var(--color-border)]"
+              >
+                <Plus className="h-4 w-4" />Other fee
+              </Link>
+            )}
           </div>
         }
       />
@@ -154,7 +168,7 @@ export default async function FeesPage({
         </Card>
       </div>
       ) : (
-      <div className="mb-6 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
+      <div className="mb-6 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
         <Card>
           <CardHeader><div><CardTitle>Total payable</CardTitle><CardDescription>After discount, incl. previous balance</CardDescription></div></CardHeader>
           <p className="text-2xl font-semibold">{formatCurrency(totalPayable)}</p>
@@ -174,6 +188,15 @@ export default async function FeesPage({
         <Card>
           <CardHeader><div><CardTitle>Outstanding</CardTitle><CardDescription>Yet to collect</CardDescription></div></CardHeader>
           <p className="text-2xl font-semibold text-amber-600">{formatCurrency(totalOutstanding)}</p>
+        </Card>
+        <Card>
+          <CardHeader><div><CardTitle>Other fees</CardTitle><CardDescription>TC etc. · {others.length} receipts, not in student fees</CardDescription></div></CardHeader>
+          <Link
+            href={`/reports?tab=other&from=2000-01-01&to=${todayIST()}${!scope && params.filters.instituteId ? `&instituteId=${params.filters.instituteId}` : ""}`}
+            className="text-2xl font-semibold text-violet-600 hover:underline"
+          >
+            {formatCurrency(totalOther)}
+          </Link>
         </Card>
       </div>
       )}
