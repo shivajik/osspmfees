@@ -13,7 +13,10 @@ import {
 } from "./_actions";
 import Link from "next/link";
 import { CreditCard, Plus } from "lucide-react";
-import { otherReceipts } from "@/lib/reports/other-fees";
+import { otherFeeRows, otherReceipts } from "@/lib/reports/other-fees";
+
+/** Fee head filter value that lists standalone other-fee receipts (TC etc.). */
+const OTHER_FEE = "__other";
 import { todayIST } from "@/lib/reports/receipts";
 import { DeleteButton } from "@/components/delete-button";
 import { Card, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -33,6 +36,7 @@ export default async function FeesPage({
   const scope = user.instituteId;
   const params = parseListParams(sp, { filterKeys: scope ? ["status", "academicYearId", "classId", "discount", "feeHead"] : ["status", "academicYearId", "classId", "discount", "feeHead", "instituteId"] });
 
+  const showOther = params.filters.feeHead === OTHER_FEE;
   const canCollect = hasPermission(perms, PERMISSIONS.FEE_COLLECT) && !!scope;
   const canAdjust = hasPermission(perms, PERMISSIONS.FEE_ADJUST) && !!scope;
   const canWriteStructure = hasPermission(perms, PERMISSIONS.FEE_STRUCTURE_WRITE) && !!scope;
@@ -99,9 +103,27 @@ export default async function FeesPage({
   const others = otherReceipts(scope ?? (params.filters.instituteId || null));
   const totalOther = others.reduce((s, r) => s + r.amount, 0);
 
+  // "Other fee" picked in the Fee head filter: list those receipts instead of
+  // student fees. Year, class and search still narrow the list.
+  const year = params.filters.academicYearId ? store.academicYears.get(params.filters.academicYearId) : undefined;
+  const className = params.filters.classId ? store.classes.get(params.filters.classId)?.name ?? "" : "";
+  const otherRows = showOther
+    ? otherFeeRows(scope ?? (params.filters.instituteId || null), year?.startDate.slice(0, 10) ?? "", year?.endDate.slice(0, 10) ?? "")
+      .filter((r) => (!year || r.instituteId === year.instituteId)
+        && (!className || r.className.trim().toLowerCase() === className.trim().toLowerCase())
+        && (!q || r.name.toLowerCase().includes(q) || r.receiptNo.toLowerCase().includes(q)))
+    : [];
+  const otherPage = paginate(otherRows, params.page, params.pageSize);
+  const otherHeads = new Map<string, number>();
+  otherRows.forEach((r) => {
+    const rec = store.otherReceipts.get(r.id);
+    rec?.items.forEach((i) => otherHeads.set(i.head, (otherHeads.get(i.head) ?? 0) + i.amount));
+  });
+  const topOtherHeads = Array.from(otherHeads.entries()).sort((a, b) => b[1] - a[1]).slice(0, 3);
+
   // A fee head is picked: show that head's own figures, worked out exactly as
   // the head-wise report does, so the two screens always agree.
-  const head = params.filters.feeHead;
+  const head = showOther ? "" : params.filters.feeHead;
   const headTotal = head ? headRows([head], studentHeadRows(assignments).rows)[0] : null;
   const headFor = (a: (typeof assignments)[number]) => {
     const r = studentHeadRows([a]).rows[0];
@@ -144,7 +166,30 @@ export default async function FeesPage({
         }
       />
 
-      {headTotal ? (
+      {showOther ? (
+      <div className="mb-6 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        <Card>
+          <CardHeader><div><CardTitle>Other fees collected</CardTitle><CardDescription>TC etc. · not in student fees</CardDescription></div></CardHeader>
+          <p className="text-2xl font-semibold text-violet-600">{formatCurrency(otherRows.reduce((s, r) => s + r.amount, 0))}</p>
+        </Card>
+        <Card>
+          <CardHeader><div><CardTitle>Receipts</CardTitle><CardDescription>Reversed receipts left out</CardDescription></div></CardHeader>
+          <p className="text-2xl font-semibold">{otherRows.length}</p>
+        </Card>
+        <Card>
+          <CardHeader><div><CardTitle>By particular</CardTitle><CardDescription>Largest first</CardDescription></div></CardHeader>
+          {topOtherHeads.length === 0 ? (
+            <p className="text-sm text-[var(--color-fg-muted)]">—</p>
+          ) : (
+            <ul className="space-y-0.5 text-sm">
+              {topOtherHeads.map(([h, amt]) => (
+                <li key={h} className="flex justify-between gap-2"><span>{h}</span><span className="font-medium">{formatCurrency(amt)}</span></li>
+              ))}
+            </ul>
+          )}
+        </Card>
+      </div>
+      ) : headTotal ? (
       <div className="mb-6 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
         <Card>
           <CardHeader><div><CardTitle>{head} charged</CardTitle><CardDescription>Before discount</CardDescription></div></CardHeader>
@@ -232,7 +277,7 @@ export default async function FeesPage({
           },
           {
             key: "feeHead", label: "Fee head",
-            options: headOptions.map((h) => ({ value: h, label: h })),
+            options: [...headOptions.map((h) => ({ value: h, label: h })), { value: OTHER_FEE, label: "Other fee (TC etc.)" }],
           },
           {
             key: "discount", label: "Discount",
@@ -248,6 +293,30 @@ export default async function FeesPage({
           },
         ]}
       />
+      {showOther ? (
+      <>
+      <DataTable
+        rowKey={(r) => r.id}
+        rows={otherPage.rows}
+        empty="No other-fee receipts match your filters"
+        columns={[
+          { key: "date", header: "Date", render: (r) => formatDate(r.date) },
+          ...(scope ? [] : [{ key: "institute", header: "Institute", render: (r: (typeof otherRows)[number]) => instituteName(r.instituteId) }]),
+          { key: "no", header: "Receipt #", render: (r) => (
+            <Link href={`/fees/other/${r.id}`} className="font-medium text-[var(--color-brand)] hover:underline">{r.receiptNo}</Link>
+          )},
+          { key: "name", header: "Name", render: (r) => <span className="font-medium">{r.name}</span> },
+          { key: "class", header: "Class", render: (r) => r.className || "—" },
+          { key: "items", header: "Particulars", render: (r) => r.particulars },
+          { key: "mode", header: "Mode", render: (r) => <Badge tone="info">{r.mode}</Badge> },
+          { key: "amount", header: "Amount", render: (r) => <span className="font-semibold">{formatCurrency(r.amount)}</span> },
+          { key: "by", header: "Collected by", render: (r) => <span className="text-xs text-[var(--color-fg-muted)]">{r.collectedBy}</span> },
+        ]}
+      />
+      <Pagination page={otherPage.page} totalPages={otherPage.totalPages} total={otherPage.total} pageSize={otherPage.pageSize} />
+      </>
+      ) : (
+      <>
       <DataTable
         rowKey={(r) => r.id}
         rows={pageData.rows}
@@ -360,6 +429,8 @@ export default async function FeesPage({
         ]}
       />
       <Pagination page={pageData.page} totalPages={pageData.totalPages} total={pageData.total} pageSize={pageData.pageSize} />
+      </>
+      )}
 
       <div className="mt-8 grid grid-cols-1 gap-4 lg:grid-cols-2">
         <Card>
