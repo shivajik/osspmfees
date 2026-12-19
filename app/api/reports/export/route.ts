@@ -6,6 +6,7 @@ import { renderTablePdf } from "@/lib/export/pdf";
 import { renderXlsx } from "@/lib/export/xlsx";
 import { classRows, filterAssignments, headRows, studentHeadRows } from "@/lib/reports/fee-heads";
 import { discountRows } from "@/lib/reports/discounts";
+import { ledgerRows } from "@/lib/reports/ledger";
 import { receiptRows, todayIST } from "@/lib/reports/receipts";
 import { otherFeeRows, otherReceipts } from "@/lib/reports/other-fees";
 
@@ -135,15 +136,15 @@ export async function GET(req: Request) {
   } else if (tab === "student") {
     const { heads, rows: students } = studentHeadRows(feeAssignments());
     const recHeads = heads.filter((h) => students.some((r) => r.receivedByHead[h]));
-    rows = [["Sr", ...instHead, "Class", "Admission", "Student", "Payable", ...recHeads, "Received", "Balance"]];
+    rows = [["Sr", ...instHead, "Class", "Admission", "Student", "Payable", ...recHeads, "Received", "Balance", "Reference / note"]];
     students.forEach((r, i) => rows.push([
       i + 1, ...inst(r.instituteId), r.className, r.adm, r.name, r.payable,
-      ...recHeads.map((h) => r.receivedByHead[h] ?? 0), r.received, r.balance,
+      ...recHeads.map((h) => r.receivedByHead[h] ?? 0), r.received, r.balance, r.notes.join("; "),
     ]));
     rows.push([
       "", ...(showInstitute ? [""] : []), "", "", "TOTAL", total(students, (r) => r.payable),
       ...recHeads.map((h) => total(students, (r) => r.receivedByHead[h] ?? 0)),
-      total(students, (r) => r.received), total(students, (r) => r.balance),
+      total(students, (r) => r.received), total(students, (r) => r.balance), "",
     ]);
   } else if (tab === "headwise") {
     const { heads, rows: students } = studentHeadRows(feeAssignments());
@@ -188,16 +189,14 @@ export async function GET(req: Request) {
     const type = tab === "cashbook" ? "CASH" : "BANK";
     const accIds = new Set(scopeByInstitute(store.accounts.values(), scope).filter((a) => a.type === type).map((a) => a.id));
     rows = [["Date", "Account", "Reference", "Direction", "Amount", "Balance"]];
-    scopeByInstitute(store.transactions.values(), scope)
-      .filter((t) => accIds.has(t.accountId))
-      .sort((a, b) => b.occurredAt.localeCompare(a.occurredAt))
+    ledgerRows(scopeByInstitute(store.transactions.values(), scope).filter((t) => accIds.has(t.accountId)))
       .forEach((t) => rows.push([
         t.occurredAt.slice(0, 10),
         store.accounts.get(t.accountId)?.name ?? "",
         t.reference ?? "",
         t.direction,
         t.amount,
-        t.balanceAfter,
+        t.runningBal,
       ]));
   }
 
