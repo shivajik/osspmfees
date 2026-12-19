@@ -122,13 +122,27 @@ export async function updateExpense(fd: FormData): Promise<{ error?: string } | 
   }
   acc.currentBal -= amount;
 
-  const txnId = uid("txn");
-  store.transactions.set(txnId, {
-    id: txnId, instituteId: user.instituteId, accountId: acc.id,
-    direction: "DEBIT", amount: 0, balanceAfter: acc.currentBal,
-    reference: `Expense ${exp.voucherNo} edited (${exp.amount} → ${amount})`,
-    expenseId: exp.id, occurredAt: spentIso, createdAt: now,
-  });
+  // Every balance change gets a ledger entry, so the cash book always adds up:
+  // a CREDIT taking back the old debit, and a DEBIT for the new amount.
+  if (oldAcc !== acc || exp.amount !== amount || exp.spentAt !== spentIso) {
+    if (oldAcc) {
+      const backId = uid("txn");
+      store.transactions.set(backId, {
+        id: backId, instituteId: user.instituteId, accountId: oldAcc.id,
+        direction: "CREDIT", amount: exp.amount,
+        balanceAfter: oldAcc === acc ? acc.currentBal + amount : oldAcc.currentBal,
+        reference: `Expense ${exp.voucherNo} edited — old entry (${exp.amount}) reversed`,
+        expenseId: exp.id, occurredAt: exp.spentAt, createdAt: now,
+      });
+    }
+    const txnId = uid("txn");
+    store.transactions.set(txnId, {
+      id: txnId, instituteId: user.instituteId, accountId: acc.id,
+      direction: "DEBIT", amount, balanceAfter: acc.currentBal,
+      reference: `Expense ${exp.voucherNo} edited (${exp.amount} → ${amount})`,
+      expenseId: exp.id, occurredAt: spentIso, createdAt: now,
+    });
+  }
 
   exp.description = description;
   exp.amount = amount;

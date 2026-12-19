@@ -14,6 +14,7 @@ import { Explain } from "./_explain";
 import type { ExplainKey } from "@/lib/reports/explain";
 import { receiptRows, todayIST } from "@/lib/reports/receipts";
 import { discountRows } from "@/lib/reports/discounts";
+import { ledgerMismatches, ledgerRows } from "@/lib/reports/ledger";
 import { otherFeeRows, otherReceipts } from "@/lib/reports/other-fees";
 import {
   classRows, compareClassNames, filterAssignments, headRows, studentHeadRows,
@@ -144,13 +145,13 @@ export default async function ReportsPage({
         }
       />
 
-      <div className="mb-4 flex flex-wrap gap-1 border-b border-[var(--color-border)]">
+      <div className="mb-4 flex flex-wrap gap-x-1 border-b border-[var(--color-border)]">
         {TABS.map((t) => (
           <Link
             key={t.key}
             href={`/reports?${qs({ tab: t.key })}`}
             className={cn(
-              "border-b-2 px-3 py-2 text-sm",
+              "-mb-px shrink-0 whitespace-nowrap border-b-2 px-3 py-2 text-sm",
               tab === t.key
                 ? "border-[var(--color-brand)] text-[var(--color-brand)] font-medium"
                 : "border-transparent text-[var(--color-fg-muted)] hover:text-[var(--color-fg)]",
@@ -472,6 +473,9 @@ function StudentWise({ assignments, showInstitute, ctx }: { assignments: Assignm
           })),
           { key: "rec", header: "Received", render: (r) => <X k={st(r.id)} className="text-emerald-600">{formatCurrency(r.received)}</X>, footer: <X k={all("received")}>{formatCurrency(sum(rows, (r) => r.received))}</X> },
           { key: "bal", header: "Balance", render: (r) => <X k={st(r.id)} className="font-semibold text-amber-600">{formatCurrency(r.balance)}</X>, footer: <X k={all("balance")}>{formatCurrency(sum(rows, (r) => r.balance))}</X> },
+          { key: "notes", header: "Reference / note", render: (r) => (r.notes.length
+            ? <div className="flex flex-col gap-0.5 text-xs">{r.notes.map((n, i) => <div key={i}>{n}</div>)}</div>
+            : <span className="text-[var(--color-fg-subtle)]">—</span>) },
         ]}
       />
     </>
@@ -665,12 +669,23 @@ function Ledger({
   ctx: Ctx;
 }) {
   const accIds = new Set(accounts.filter((a) => a.type === type).map((a) => a.id));
-  const rows = txns.filter((t) => accIds.has(t.accountId))
-    .sort((a, b) => b.occurredAt.localeCompare(a.occurredAt));
+  const rows = ledgerRows(txns.filter((t) => accIds.has(t.accountId)));
   const balance = accounts.filter((a) => a.type === type).reduce((s, a) => s + a.currentBal, 0);
+  const mismatches = ledgerMismatches(accounts.filter((a) => a.type === type));
   return (
     <>
       <SummaryLine label={`${type} balance`} value={formatCurrency(balance)} k={{ kind: "ledger", type, instituteId: ctx.f.instituteId }} />
+      {mismatches.length > 0 && (
+        <div className="mb-4 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+          <p className="font-semibold">Balance does not match the entries below</p>
+          {mismatches.map((m) => (
+            <p key={m.account.id} className="mt-1">
+              {showInstitute ? `${instituteName(m.account.instituteId)} — ` : ""}{m.account.name}: saved balance {formatCurrency(m.account.currentBal)}, entries add up to {formatCurrency(m.fromEntries)} (difference {formatCurrency(m.diff)}).
+            </p>
+          ))}
+          <p className="mt-1 text-xs">The Balance column follows the entries. Usually caused by an expense edited before this was fixed.</p>
+        </div>
+      )}
       <DataTable rowKey={(r) => r.id} rows={rows} empty="No transactions"
         columns={[
           { key: "date", header: "Date", render: (r) => formatDate(r.occurredAt) },
@@ -679,7 +694,7 @@ function Ledger({
           { key: "ref", header: "Reference", render: (r) => <span className="text-xs">{r.reference ?? "—"}</span> },
           { key: "dir", header: "Type", render: (r) => <Badge tone={r.direction === "CREDIT" ? "success" : "warning"}>{r.direction}</Badge> },
           { key: "amt", header: "Amount", render: (r) => <span className={r.direction === "CREDIT" ? "text-emerald-600 font-semibold" : "text-amber-700 font-semibold"}>{r.direction === "CREDIT" ? "+" : "-"}{formatCurrency(r.amount)}</span> },
-          { key: "bal", header: "Balance", render: (r) => formatCurrency(r.balanceAfter) },
+          { key: "bal", header: "Balance", render: (r) => formatCurrency(r.runningBal) },
         ]}
       />
     </>

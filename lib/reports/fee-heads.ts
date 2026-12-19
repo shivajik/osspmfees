@@ -33,6 +33,8 @@ export interface StudentHeadRow {
   /** Counter discounts settled against each head. */
   discountByHead: Record<string, number>;
   pendingByHead: Record<string, number>;
+  /** Reference / note typed on each active receipt, as "receiptNo: note". */
+  notes: string[];
 }
 
 export interface FeeReportFilter {
@@ -78,6 +80,7 @@ export function studentHeadRows(assignments: FeeAssignment[]): { heads: string[]
       name: s?.name ?? a.studentId,
       payable: 0, received: 0, balance: 0,
       chargedByHead: {}, receivedByHead: {}, discountByHead: {}, pendingByHead: {},
+      notes: [],
     };
     byStudent.set(a.studentId, row);
 
@@ -99,6 +102,8 @@ export function studentHeadRows(assignments: FeeAssignment[]): { heads: string[]
 
     // Received per head from each active receipt's breakup.
     for (const p of assignmentPayments(a.id)) {
+      const note = p.reference?.trim();
+      if (note) row.notes.push(`${p.receiptNo}: ${note}`);
       const breakup = p.feeHeadBreakup ?? [];
       const allocated = breakup.reduce((sum, h) => sum + h.amount, 0);
       // A receipt's breakup covers cash + counter discount; split the discount
