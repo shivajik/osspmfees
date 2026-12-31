@@ -1,7 +1,8 @@
 import { redirect } from "next/navigation";
 import { requireUser } from "@/lib/auth/session";
 import { PERMISSIONS, hasPermission, permissionsForRole } from "@/lib/auth/rbac";
-import { assignmentBalance, cashPaid, counterDiscount, scopeByInstitute, store } from "@/lib/db/store";
+import { assignmentBalance, cashPaid, scopeByInstitute, store } from "@/lib/db/store";
+import { reportPayable } from "@/lib/reports/fee-heads";
 import { formatCurrency } from "@/lib/utils";
 import { PageHeader } from "@/components/page-header";
 import { DataTable } from "@/components/ui/table";
@@ -28,11 +29,13 @@ export default async function ClassesPage({
 
   // Fee totals per class, from each student's assignments.
   const feesByClass = new Map<string, { payable: number; received: number; pending: number; pendingStudents: Set<string> }>();
-  for (const a of scopeByInstitute(store.feeAssignments.values(), user.instituteId)) {
+  const assignments = scopeByInstitute(store.feeAssignments.values(), user.instituteId);
+  const included = new Set(assignments.map((a) => a.id));
+  for (const a of assignments) {
     const st = store.students.get(a.studentId);
     if (!st) continue;
     const f = feesByClass.get(st.classId) ?? { payable: 0, received: 0, pending: 0, pendingStudents: new Set<string>() };
-    f.payable += Math.max(0, a.totalPayable - counterDiscount(a)); f.received += cashPaid(a);
+    f.payable += reportPayable(a, included); f.received += cashPaid(a);
     const bal = assignmentBalance(a);
     f.pending += bal;
     if (bal > 0) f.pendingStudents.add(a.studentId);
