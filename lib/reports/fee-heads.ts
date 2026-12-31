@@ -59,6 +59,21 @@ export function filterAssignments(assignments: FeeAssignment[], f: FeeReportFilt
 }
 
 /**
+ * Previous-year balance to add to an assignment's payable. A carried-forward
+ * balance is charged on the older year's assignment; count it here only when
+ * that older year is not itself in the report (`included`), otherwise the same
+ * dues would be counted twice. Every "payable" total must go through this.
+ */
+export function countedPreviousBalance(a: FeeAssignment, included: ReadonlySet<string>): number {
+  return (a.carriedFrom ?? []).some((id) => included.has(id)) ? 0 : (a.previousBalance ?? 0);
+}
+
+/** Payable after every discount, including the previous balance (see above). */
+export function reportPayable(a: FeeAssignment, included: ReadonlySet<string>): number {
+  return Math.max(0, a.totalPayable + countedPreviousBalance(a, included) - counterDiscount(a));
+}
+
+/**
  * One row per student with charged / received / pending amounts split by fee
  * head — the basis of the class-wise, student-wise and head-wise reports.
  */
@@ -86,12 +101,7 @@ export function studentHeadRows(assignments: FeeAssignment[]): { heads: string[]
 
     // Same basis as the fee collection page: payable is net of every discount
     // and received is real money only (counter discounts are not cash).
-    // A carried-forward previous balance is charged on the older year's row;
-    // count it here only when that older year is not in this report (e.g. a
-    // single-year filter), otherwise its payments would look like overpayment.
-    const prevCounted = (a.carriedFrom ?? []).some((id) => included.has(id));
-    const prev = prevCounted ? 0 : (a.previousBalance ?? 0);
-    row.payable += Math.max(0, a.totalPayable + prev - counterDiscount(a));
+    row.payable += reportPayable(a, included);
     row.received += cashPaid(a);
 
     // Charged heads (structure / custom / extra), with any un-itemised remainder.

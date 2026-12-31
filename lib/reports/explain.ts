@@ -4,19 +4,22 @@
  * loaded on demand by a server action and rendered by the client popup.
  */
 import {
+  assignmentBalance,
   assignmentFees,
   assignmentPayments,
   assignmentYearId,
   cashPaid,
   counterDiscount,
   isActivePayment,
+  netPayable,
   scopeByInstitute,
   store,
   type FeeAssignment,
   type FeePayment,
 } from "@/lib/db/store";
 import { formatCurrency, formatDate } from "@/lib/utils";
-import { filterAssignments, studentHeadRows } from "./fee-heads";
+import { PREVIOUS_BALANCE_HEAD } from "@/lib/fees/rules";
+import { countedPreviousBalance, filterAssignments, studentHeadRows } from "./fee-heads";
 
 export type Tone = "muted" | "good" | "warn" | "info";
 export type Cell = string | { text: string; href?: string; tone?: Tone; bold?: boolean };
@@ -106,10 +109,13 @@ function student(studentId: string, yearId: string | undefined, scope: string | 
   const perYear = assignments.map((a) => {
     const fees = assignmentFees(a);
     const counter = counterDiscount(a);
-    const payable = Math.max(0, a.totalPayable - counter);
-    const received = cashPaid(a);
-    return { a, fees, counter, payable, received, balance: a.carriedForwardTo ? 0 : Math.max(0, payable - received) };
+    return { a, fees, counter, prev: a.previousBalance ?? 0, payable: netPayable(a), received: cashPaid(a), balance: assignmentBalance(a) };
   });
+  // Headline figures come from the report's own row, so they always match the
+  // amount that was clicked.
+  const row = studentHeadRows(assignments).rows[0];
+  const included = new Set(assignments.map((a) => a.id));
+  const previous = sumBy(assignments, (a) => countedPreviousBalance(a, included));
   const payments = assignments.flatMap((a) => assignmentPayments(a.id)).sort((x, y) => x.paidAt.localeCompare(y.paidAt));
   const tot = (f: (r: (typeof perYear)[number]) => number) => sumBy(perYear, f);
 
@@ -118,10 +124,11 @@ function student(studentId: string, yearId: string | undefined, scope: string | 
     description: filterText(`Admission #${s.admissionNo}`, className(s.classId), yearName(yearId) || "All years"),
     summary: [
       { label: "Fees charged", value: rs(tot((r) => r.fees.totalAmount)) },
+      ...(previous > 0 ? [{ label: "+ Previous year balance", value: rs(previous) }] : []),
       { label: "− Discount", value: rs(tot((r) => r.a.discount + r.counter)), tone: "info" },
-      { label: "= Payable", value: rs(tot((r) => r.payable)) },
-      { label: "− Received (cash)", value: rs(tot((r) => r.received)), tone: "good" },
-      { label: "= Balance", value: rs(tot((r) => r.balance)), tone: "warn" },
+      { label: "= Payable", value: rs(row?.payable ?? 0) },
+      { label: "− Received (cash)", value: rs(row?.received ?? 0), tone: "good" },
+      { label: "= Balance", value: rs(row?.balance ?? 0), tone: "warn" },
     ],
     sections: [
       ...perYear.map((r): Section => ({
@@ -131,6 +138,10 @@ function student(studentId: string, yearId: string | undefined, scope: string | 
           ...r.fees.items.map((i): Cell[] => [i.head, money(i.amount)]),
           ...(r.fees.totalAmount - sumBy(r.fees.items, (i) => i.amount) > 0
             ? [["Other fees", money(r.fees.totalAmount - sumBy(r.fees.items, (i) => i.amount))] as Cell[]] : []),
+          ...(r.prev > 0 ? [[
+            countedPreviousBalance(r.a, included) > 0 ? PREVIOUS_BALANCE_HEAD : `${PREVIOUS_BALANCE_HEAD} (carried from the year above)`,
+            money(r.prev),
+          ] as Cell[]] : []),
           ...(r.a.discount > 0 ? [[{ text: `Discount on assignment${r.a.discountReason ? ` (${r.a.discountReason})` : ""} — by ${r.a.discountByName ?? "—"}`, tone: "info" as Tone }, money(-r.a.discount, "info")]] : []),
           ...(r.counter > 0 ? [[{ text: "Discount at counter (see receipts below)", tone: "info" as Tone }, money(-r.counter, "info")]] : []),
           ["Payable", money(r.payable, undefined, true)],
@@ -164,8 +175,9 @@ function assignmentDiscount(assignmentId: string, scope: string | null): Explana
     description: filterText(s && `Admission #${s.admissionNo}`, className(s?.classId), yearName(assignmentYearId(a))),
     summary: [
       { label: "Fees charged", value: rs(fees.totalAmount) },
+      ...((a.previousBalance ?? 0) > 0 ? [{ label: "+ Previous year balance", value: rs(a.previousBalance ?? 0) }] : []),
       { label: "− Total discount", value: rs(total), tone: "info" },
-      { label: "= Payable", value: rs(Math.max(0, fees.totalAmount - total)) },
+      { label: "= Payable", value: rs(netPayable(a)) },
     ],
     sections: [{
       heading: "Each discount given",

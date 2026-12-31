@@ -5,6 +5,8 @@
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { store, type FeeAssignment } from "@/lib/db/store";
+import { explain } from "@/lib/reports/explain";
+import { formatCurrency } from "@/lib/utils";
 import { classRows, headRows, studentHeadRows, UNALLOCATED_HEAD } from "@/lib/reports/fee-heads";
 
 const INST = "inst_test";
@@ -75,4 +77,38 @@ test("receipts without a head split show as Unallocated", () => {
   const { rows } = studentHeadRows(Array.from(store.feeAssignments.values()));
   assert.equal(rows[0].receivedByHead[UNALLOCATED_HEAD], 400);
   assert.equal(rows[0].balance, 600);
+});
+
+const summaryOf = (studentId: string) =>
+  Object.fromEntries((explain({ kind: "student", studentId }, null).summary ?? []).map((x) => [x.label, x.value]));
+
+test("breakdown page matches the student-wise row when there is a previous year balance", () => {
+  student("s1", "A", "c9", "9");
+  const a = assign("a1", "s1", [{ head: "Tuition fee", amount: 15000 }],
+    [{ head: "Previous year balance", amount: 2500 }, { head: "Tuition fee", amount: 13500 }]);
+  a.previousBalance = 2500;
+  const p = store.feePayments.get("p_a1")!;
+  p.amount = 9000; p.discount = 7000;
+
+  const { rows } = studentHeadRows([a]);
+  assert.deepEqual([rows[0].payable, rows[0].received, rows[0].balance], [10500, 9000, 1500]);
+  const sum = summaryOf("s1");
+  assert.equal(sum["+ Previous year balance"], formatCurrency(2500));
+  assert.equal(sum["= Payable"], formatCurrency(10500));
+  assert.equal(sum["= Balance"], formatCurrency(1500));
+  const section = explain({ kind: "student", studentId: "s1" }, null).sections[0];
+  assert.equal((section.total![1] as { text: string }).text, formatCurrency(1500));
+  const discount = explain({ kind: "assignmentDiscount", assignmentId: "a1" }, null).summary!;
+  assert.equal(discount.at(-1)!.value, formatCurrency(10500));
+});
+
+test("a balance carried between two years in the report is counted once", () => {
+  student("s1", "A", "c9", "9");
+  const old = assign("a0", "s1", [{ head: "Tuition fee", amount: 1000 }], [{ head: "Tuition fee", amount: 400 }]);
+  const cur = assign("a1", "s1", [{ head: "Tuition fee", amount: 2000 }], [{ head: "Previous year balance", amount: 100 }]);
+  old.carriedForwardTo = "a1"; cur.previousBalance = 600; cur.carriedFrom = ["a0"];
+  const sum = summaryOf("s1");
+  assert.equal(sum["+ Previous year balance"], undefined);
+  assert.equal(sum["= Payable"], formatCurrency(3000));
+  assert.equal(sum["= Balance"], formatCurrency(2500));
 });
